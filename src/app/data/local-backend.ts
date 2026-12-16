@@ -33,7 +33,10 @@ export class LocalBackend implements Backend {
   async start(onUser: (user: AppUser | null) => void): Promise<void> {
     this.onUser = onUser;
     // What another tab changes shows up here at once, as it does between two phones.
-    window.addEventListener('storage', (event) => event.key === DATA_KEY && this.emit(this.read()));
+    window.addEventListener('storage', (event) => {
+      if (event.key === DATA_KEY) this.emit(this.read());
+      if (event.key === PROFILE_KEY) this.onProfile?.(this.readProfile());
+    });
     const demo = new URLSearchParams(location.search).has('demo');
     if (demo && !localStorage.getItem(DATA_KEY)) localStorage.setItem(DATA_KEY, JSON.stringify(sampleData()));
     onUser(demo || localStorage.getItem(USER_KEY) ? DEMO_USER : null);

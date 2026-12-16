@@ -75,7 +75,7 @@ export class Store {
   /** Lists made on this device a moment ago: done once the server has them (or a few seconds passed). */
   private readonly created = new Map<string, Promise<void>>();
   private hiddenAt = 0;
-  /** Per list, the last change to your own name / picture that was sent, so a refused one is not sent in a loop. */
+  /** Per list, the name and picture of yours it was last brought in line with (see syncMe). */
   private readonly synced = new Map<string, string>();
   private watchRun = 0;
   /** An invite code from the address the site was opened with (…/?join=CODE): used once after sign-in. */
@@ -767,27 +767,30 @@ export class Store {
   }
 
   /**
-   * Keeps what others see for you on every list (your name and your picture) the same as your
-   * Google account's name and the picture you chose.
+   * Keeps what others see for you on every list (your name and your picture) the same as the name
+   * and picture you have now.
+   *
+   * Each list is brought in line once when it is first seen, and again only when your own name or
+   * picture changes. It is deliberately NOT done every time the list shows something else: if
+   * another device of yours disagrees (for example one still running an older version of the
+   * app, which only knows your Google name), the two would overwrite each other without end.
    */
   private syncMe(): void {
     const user = this.user();
     const backend = this.backend;
-    if (!user || !backend) return;
+    // Not before your own settings have loaded: until then the name and picture you chose are not known.
+    if (!user || !backend || !this.profileLoaded()) return;
+    const name = this.myName();
+    const photo = this.photo();
+    const wanted = JSON.stringify([name, photo]);
     for (const list of this.lists() ?? []) {
       const mine = list.members.find((m) => m.uid === user.uid);
-      if (!mine) continue;
+      if (!mine || this.synced.get(list.id) === wanted) continue;
+      this.synced.set(list.id, wanted);
       const patch: Record<string, string> = {};
-      // Not before your own settings have loaded: until then the name and picture you chose are not known.
-      if (this.profileLoaded() && mine.name !== this.myName()) patch['name'] = this.myName();
-      if (this.profileLoaded() && mine.photo !== this.photo()) patch['photo'] = this.photo();
-      const change = JSON.stringify(patch);
-      if (change === '{}') {
-        this.synced.delete(list.id);
-      } else if (this.synced.get(list.id) !== change) {
-        this.synced.set(list.id, change);
-        backend.patchList(list.id, { memberInfo: { [user.uid]: patch } });
-      }
+      if (mine.name !== name) patch['name'] = name;
+      if (mine.photo !== photo) patch['photo'] = photo;
+      if (Object.keys(patch).length) backend.patchList(list.id, { memberInfo: { [user.uid]: patch } });
     }
   }
 }

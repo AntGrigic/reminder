@@ -1,4 +1,5 @@
 import { Component, ElementRef, afterNextRender, computed, effect, inject, signal, untracked, viewChild } from '@angular/core';
+import { cleanCode, showCode } from '../format';
 import { t } from '../i18n';
 import { UiState, type PromptRequest } from '../ui-state';
 
@@ -22,6 +23,8 @@ const EMPTY: PromptRequest = { title: '', text: '', placeholder: '', action: '',
         [class.code-field]="view().code"
         autocomplete="off"
         autocapitalize="{{ view().code ? 'characters' : 'sentences' }}"
+        [attr.autocorrect]="view().code ? 'off' : null"
+        [attr.spellcheck]="view().code ? 'false' : null"
         enterkeyhint="done"
         [attr.aria-label]="view().title"
         [attr.maxlength]="view().maxlength"
@@ -84,7 +87,21 @@ export class PromptDialog {
   }
 
   protected onInput(event: Event): void {
-    this.text.set((event.target as HTMLInputElement | HTMLTextAreaElement).value);
+    const field = event.target as HTMLInputElement | HTMLTextAreaElement;
+    if (this.view().code) {
+      const typed = typedCode(field.value, (event as InputEvent).inputType ?? '');
+      if (typed !== field.value) {
+        // Typing at the end keeps the cursor at the end; fixing a letter in the middle keeps it there.
+        const at = field.selectionStart ?? field.value.length;
+        const atEnd = at >= field.value.length;
+        field.value = typed;
+        const caret = atEnd ? typed.length : at;
+        field.setSelectionRange(caret, caret);
+        // Some Android keyboards move the cursor once more after the text was changed under them.
+        setTimeout(() => document.activeElement === field && field.value === typed && field.setSelectionRange(caret, caret));
+      }
+    }
+    this.text.set(field.value);
     this.error.set('');
   }
 
@@ -113,4 +130,14 @@ export class PromptDialog {
     this.field().nativeElement.blur();
     this.area().nativeElement.blur();
   }
+}
+
+/**
+ * An invite code as it is typed: capitals, and the dash put in by the app ("4K2P" → "4K2P-",
+ * "4k2phr" → "4K2P-HR"). While deleting, the dash is not put back, so it can be deleted too.
+ */
+export function typedCode(value: string, inputType: string): string {
+  const code = cleanCode(value);
+  if (code.length === 4 && !inputType.startsWith('delete')) return `${code}-`;
+  return showCode(code);
 }

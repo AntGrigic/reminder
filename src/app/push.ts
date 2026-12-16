@@ -11,12 +11,18 @@ const CHANNEL = 'lists';
 const INSTALL_KEY = 'rm-install';
 const ASKED_KEY = 'rm-push-asked';
 const LANG_KEY = 'rm-lang-saved';
-/** Adding five things in a row becomes one notification: changes are collected for this long. */
-const COLLECT_FOR = 20000;
+/**
+ * Things added or ticked right after one another become one notification: it goes out this long
+ * after the last change, and at the latest LONGEST after the first one.
+ */
+const COLLECT_FOR = 2500;
+const LONGEST = 8000;
 
 interface Pending {
   added: string[];
   done: string[];
+  /** When the first change of this notification happened. */
+  since: number;
   timer: ReturnType<typeof setTimeout>;
 }
 
@@ -144,7 +150,9 @@ export class Push {
     let entry = this.pending.get(listId);
     if (entry) clearTimeout(entry.timer);
     else void this.refreshToken();
-    entry = { added: entry?.added ?? [], done: entry?.done ?? [], timer: setTimeout(() => this.flush(listId), COLLECT_FOR) };
+    const since = entry?.since ?? Date.now();
+    const wait = Math.max(0, Math.min(COLLECT_FOR, since + LONGEST - Date.now()));
+    entry = { added: entry?.added ?? [], done: entry?.done ?? [], since, timer: setTimeout(() => this.flush(listId), wait) };
     entry[kind].push(text);
     this.pending.set(listId, entry);
   }

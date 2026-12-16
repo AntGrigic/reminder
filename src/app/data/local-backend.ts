@@ -22,9 +22,18 @@ export class LocalBackend implements Backend {
   private onLists: ((lists: TodoList[]) => void) | null = null;
   private onProfile: ((profile: Profile) => void) | null = null;
   private readonly itemWatchers = new Map<string, (items: Item[]) => void>();
+  /**
+   * `?demo=server` and `?demo=slow` make this stand-in behave like the real server in the one way
+   * that is easy to get wrong: a list made here takes a moment (0.4 s, or 6 s when slow) to reach
+   * the server, and until it has, asking for the list's items is refused.
+   */
+  private readonly serverDelay = { server: 400, slow: 6000 }[new URLSearchParams(location.search).get('demo') ?? ''] ?? 0;
+  private readonly notOnServer = new Set<string>();
 
   async start(onUser: (user: AppUser | null) => void): Promise<void> {
     this.onUser = onUser;
+    // What another tab changes shows up here at once, as it does between two phones.
+    window.addEventListener('storage', (event) => event.key === DATA_KEY && this.emit(this.read()));
     const demo = new URLSearchParams(location.search).has('demo');
     if (demo && !localStorage.getItem(DATA_KEY)) localStorage.setItem(DATA_KEY, JSON.stringify(sampleData()));
     onUser(demo || localStorage.getItem(USER_KEY) ? DEMO_USER : null);
@@ -46,14 +55,22 @@ export class LocalBackend implements Backend {
     return () => (this.onLists = null);
   }
 
-  async watchItems(listId: string, onItems: (items: Item[]) => void): Promise<() => void> {
+  async watchItems(listId: string, onItems: (items: Item[]) => void, onError: (message: string) => void): Promise<() => void> {
+    if (this.notOnServer.has(listId)) {
+      setTimeout(() => onError('Missing or insufficient permissions.'), 30);
+      return () => {};
+    }
     this.itemWatchers.set(listId, onItems);
     onItems(this.read().items.filter((i) => i.listId === listId));
     return () => void this.itemWatchers.delete(listId);
   }
 
-  createList(list: TodoList): void {
+  async createList(list: TodoList): Promise<void> {
+    if (this.serverDelay) this.notOnServer.add(list.id);
     this.update((d) => ({ ...d, lists: [...d.lists, list] }));
+    if (!this.serverDelay) return;
+    await new Promise((resolve) => setTimeout(resolve, this.serverDelay));
+    this.notOnServer.delete(list.id);
   }
 
   patchList(listId: string, patch: Raw): void {
@@ -121,6 +138,8 @@ export class LocalBackend implements Backend {
     return null;
   }
 
+  wake(): void {}
+
   private readProfile(): Profile {
     try {
       return toProfile(JSON.parse(localStorage.getItem(PROFILE_KEY) ?? '{}'));
@@ -157,8 +176,12 @@ export class LocalBackend implements Backend {
   private update(change: (data: Stored) => Stored): void {
     const next = change(this.read());
     localStorage.setItem(DATA_KEY, JSON.stringify(next));
-    this.onLists?.(this.visible(next));
-    for (const [listId, emit] of this.itemWatchers) emit(next.items.filter((i) => i.listId === listId));
+    this.emit(next);
+  }
+
+  private emit(data: Stored): void {
+    this.onLists?.(this.visible(data));
+    for (const [listId, emit] of this.itemWatchers) emit(data.items.filter((i) => i.listId === listId));
   }
 }
 

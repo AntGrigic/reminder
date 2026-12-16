@@ -15,7 +15,9 @@ import {
 } from 'firebase/auth';
 import {
   collection,
+  disableNetwork,
   doc,
+  enableNetwork,
   getDoc,
   initializeFirestore,
   onSnapshot,
@@ -127,11 +129,11 @@ export class WebFirebaseBackend implements Backend {
     );
   }
 
-  createList(list: TodoList): void {
+  createList(list: TodoList): Promise<void> {
     const batch = writeBatch(this.db);
     batch.set(doc(this.db, 'lists', list.id), listData(list));
     batch.set(doc(this.db, 'invites', list.inviteCode), inviteData(list, list.ownerId));
-    this.run(batch.commit());
+    return this.run(batch.commit());
   }
 
   patchList(listId: string, patch: Raw): void {
@@ -178,6 +180,19 @@ export class WebFirebaseBackend implements Backend {
     return (await this.auth.currentUser?.getIdToken()) ?? null;
   }
 
+  /**
+   * A page that was in the background (above all a home-screen app on an iPhone) can come back
+   * with a connection that is dead without knowing it, and then waits a long time before trying
+   * again. Switching the network off and on makes Firestore connect afresh at once. Whatever
+   * happens, it ends switched on.
+   */
+  wake(): void {
+    void disableNetwork(this.db)
+      .catch(() => {})
+      .then(() => enableNetwork(this.db))
+      .catch(() => {});
+  }
+
   async join(code: string, user: AppUser, photo: string): Promise<string> {
     try {
       const invite = await within(getDoc(doc(this.db, 'invites', code)), 12000, JOIN_OFFLINE);
@@ -200,8 +215,11 @@ export class WebFirebaseBackend implements Backend {
   }
 
   /** Writes show up locally at once and only resolve when the server has them, so nothing waits. */
-  private run(write: Promise<unknown>): void {
-    write.catch((error) => this.onError(describe(error)));
+  private run(write: Promise<unknown>): Promise<void> {
+    return write.then(
+      () => {},
+      (error) => this.onError(describe(error)),
+    );
   }
 }
 

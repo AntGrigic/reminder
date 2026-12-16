@@ -83,8 +83,8 @@ export class FirebaseBackend implements Backend {
     return () => void FirebaseFirestore.removeSnapshotListener({ callbackId }).catch(() => {});
   }
 
-  createList(list: TodoList): void {
-    this.run(
+  createList(list: TodoList): Promise<void> {
+    return this.run(
       FirebaseFirestore.writeBatch({
         operations: [
           { type: 'set', reference: `lists/${list.id}`, data: listData(list) },
@@ -139,6 +139,9 @@ export class FirebaseBackend implements Backend {
     return (await FirebaseAuthentication.getIdToken()).token || null;
   }
 
+  /** Nothing to do: the native Firestore SDK reconnects by itself when the app comes to the front. */
+  wake(): void {}
+
   async join(code: string, user: AppUser, photo: string): Promise<string> {
     try {
       const invite = await within(FirebaseFirestore.getDocument<Raw>({ reference: `invites/${code}` }), 12000, JOIN_OFFLINE);
@@ -166,8 +169,11 @@ export class FirebaseBackend implements Backend {
    * Native writes only resolve once the server has acknowledged them, which never happens while
    * offline. So nothing waits on them: the local copy (and the screen) updates immediately.
    */
-  private run(write: Promise<unknown>): void {
-    write.catch((error) => this.onError(describe(error)));
+  private run(write: Promise<unknown>): Promise<void> {
+    return write.then(
+      () => {},
+      (error) => this.onError(describe(error)),
+    );
   }
 }
 

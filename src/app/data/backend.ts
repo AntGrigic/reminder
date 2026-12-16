@@ -28,7 +28,8 @@ export interface Backend {
   watchItems(listId: string, onItems: (items: Item[]) => void, onError: (message: string) => void): Promise<() => void>;
 
   // Writes are fire-and-forget: they apply locally at once and sync when online.
-  createList(list: TodoList): void;
+  /** The returned promise resolves once the server has the list (which, offline, is not soon). */
+  createList(list: TodoList): Promise<void>;
   /** Merges `patch` (in the stored shape, see above) into the list document. */
   patchList(listId: string, patch: Raw): void;
   /** Swaps the invite code for a new one, so the old one stops working. */
@@ -47,6 +48,9 @@ export interface Backend {
 
   /** Proof of who is signed in, for the notification sender; null when there is none (the local preview). */
   idToken(): Promise<string | null>;
+
+  /** The app is back on screen after a while: make sure the live connection is a fresh one. */
+  wake(): void;
 }
 
 export interface Profile {

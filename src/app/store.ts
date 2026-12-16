@@ -1,6 +1,7 @@
 import { Injectable, computed, signal } from '@angular/core';
 import { MAX_USUAL, type Backend, type Raw } from './data/backend';
 import { createBackend } from './data/create-backend';
+import { keepWatching, settled, type Watch } from './data/retry';
 import { cleanCode, firstName, initial, monthKey, newCode, newId, parseDate, periodStart, todayStr, weekStart, CODE_LENGTH } from './format';
 import { t } from './i18n';
 import type { AppUser, Item, Member, Person, Repeat, TodoList, Usual } from './models';
@@ -36,6 +37,9 @@ export interface Activity {
   text: string;
 }
 
+/** Away (app or page in the background) for longer than this, the live connection is refreshed on return. */
+const AWAY = 5000;
+
 /** How long one person waits between two "check the list" notifications. */
 export const NUDGE_EVERY = 3 * 60 * 1000;
 
@@ -65,8 +69,12 @@ const NO_ITEMS: Item[] = [];
 export class Store {
   private backend: Backend | null = null;
   private stopLists: (() => void) | null = null;
-  private readonly itemStops = new Map<string, () => void>();
+  /** The live query for the items of each list. */
+  private readonly itemStops = new Map<string, Watch>();
   private stopProfile: (() => void) | null = null;
+  /** Lists made on this device a moment ago: done once the server has them (or a few seconds passed). */
+  private readonly created = new Map<string, Promise<void>>();
+  private hiddenAt = 0;
   /** Per list, the last change to your own name / picture that was sent, so a refused one is not sent in a loop. */
   private readonly synced = new Map<string, string>();
   private watchRun = 0;
@@ -150,7 +158,12 @@ export class Store {
   });
 
   async start(): Promise<void> {
-    document.addEventListener('visibilitychange', () => this.today.set(todayStr()));
+    document.addEventListener('visibilitychange', () => {
+      this.today.set(todayStr());
+      if (document.visibilityState === 'hidden') this.hiddenAt = Date.now();
+      // Back after more than a few seconds away: the live connection may have died meanwhile.
+      else if (this.hiddenAt && Date.now() - this.hiddenAt > AWAY) this.backend?.wake();
+    });
     try {
       this.backend = await createBackend();
       await this.backend.start((user) => this.setUser(user));
@@ -306,7 +319,11 @@ export class Store {
     // Shown at once, with no items: the server copy replaces both when it arrives.
     this.lists.update((lists) => [...(lists ?? []), list]);
     this.itemMap.update((map) => new Map(map).set(list.id, []));
-    this.backend.createList(list);
+    // The server only hands out a list's items once it has the list itself, so asking for them
+    // waits for that (see onLists). Noted before the list is sent: the answer can come at once.
+    let reached = () => {};
+    this.created.set(list.id, new Promise<void>((resolve) => (reached = resolve)));
+    void settled(this.backend.createList(list), 5000).then(reached);
     return list;
   }
 
@@ -612,8 +629,9 @@ export class Store {
     if (this.auth() !== 'loading' && (user?.uid ?? null) === (this.user()?.uid ?? null)) return;
     this.stopLists?.();
     this.stopLists = null;
-    for (const stop of this.itemStops.values()) stop();
+    for (const watch of this.itemStops.values()) watch.stop();
     this.itemStops.clear();
+    this.created.clear();
     this.stopProfile?.();
     this.stopProfile = null;
     this.synced.clear();
@@ -627,34 +645,45 @@ export class Store {
     const backend = this.backend;
     if (!user || !backend) return;
 
-    backend
-      .watchLists(
-        user.uid,
-        (lists) => run === this.watchRun && this.onLists(run, user, lists),
-        (text) => this.error.set(text),
-      )
-      .then((stop) => {
-        if (run === this.watchRun) this.stopLists = stop;
-        else stop();
-      })
-      .catch((e) => this.error.set(message(e)));
+    // A live query that breaks is started again (see keepWatching), so lists never go stale.
+    const current = () => run === this.watchRun;
+    const report = (text: string) => this.error.set(text);
+    // (The first answer can come before keepWatching has returned, hence the "?.".)
+    let lists: Watch | null = null;
+    lists = keepWatching(
+      (failed) =>
+        backend.watchLists(
+          user.uid,
+          (found) => {
+            if (!current()) return;
+            lists?.ok();
+            this.onLists(run, user, found);
+          },
+          failed,
+        ),
+      current,
+      report,
+    );
+    this.stopLists = lists.stop;
 
-    backend
-      .watchProfile(
-        user.uid,
-        (profile) => {
-          if (run !== this.watchRun) return;
-          this.photo.set(profile.photo);
-          this.profileLoaded.set(true);
-          this.syncMe();
-        },
-        (text) => this.error.set(text),
-      )
-      .then((stop) => {
-        if (run === this.watchRun) this.stopProfile = stop;
-        else stop();
-      })
-      .catch((e) => this.error.set(message(e)));
+    let profile: Watch | null = null;
+    profile = keepWatching(
+      (failed) =>
+        backend.watchProfile(
+          user.uid,
+          (found) => {
+            if (!current()) return;
+            profile?.ok();
+            this.photo.set(found.photo);
+            this.profileLoaded.set(true);
+            this.syncMe();
+          },
+          failed,
+        ),
+      current,
+      report,
+    );
+    this.stopProfile = profile.stop;
 
     if (this.linkCode) {
       const code = this.linkCode;
@@ -674,10 +703,11 @@ export class Store {
     this.lists.set(lists);
 
     const ids = new Set(lists.map((l) => l.id));
-    for (const [id, stop] of this.itemStops) {
+    for (const [id, watch] of this.itemStops) {
       if (ids.has(id)) continue;
-      stop();
+      watch.stop();
       this.itemStops.delete(id);
+      this.created.delete(id);
       this.itemMap.update((map) => {
         const next = new Map(map);
         next.delete(id);
@@ -685,21 +715,32 @@ export class Store {
       });
     }
     for (const list of lists) {
-      if (!this.itemStops.has(list.id)) {
-        this.itemStops.set(list.id, () => {});
-        backend
-          .watchItems(
-            list.id,
-            (items) => run === this.watchRun && this.itemStops.has(list.id) && this.setItems(list.id, () => items),
-            // A list we just left or that was deleted answers with "no permission": nothing to report.
-            (text) => this.itemStops.has(list.id) && this.list(list.id) && this.error.set(text),
-          )
-          .then((stop) => {
-            if (run === this.watchRun && this.itemStops.has(list.id)) this.itemStops.set(list.id, stop);
-            else stop();
-          })
-          .catch((e) => this.error.set(message(e)));
-      }
+      if (this.itemStops.has(list.id)) continue;
+      const id = list.id;
+      // Still wanted while we are on the list. One we just left or that was deleted answers with
+      // "no permission": that ends its query quietly, with nothing to report.
+      const wanted = () => run === this.watchRun && !!this.list(id) && (!watch || this.itemStops.get(id) === watch);
+      let watch: Watch | null = null;
+      watch = keepWatching(
+        async (failed) => {
+          // A list made here a moment ago: asking for its items before the server has the list
+          // itself would be refused, so wait for that first.
+          await this.created.get(id);
+          this.created.delete(id);
+          return backend.watchItems(
+            id,
+            (items) => {
+              if (!wanted()) return;
+              watch?.ok();
+              this.setItems(id, () => items);
+            },
+            failed,
+          );
+        },
+        wanted,
+        (text) => this.error.set(text),
+      );
+      this.itemStops.set(id, watch);
     }
     this.syncMe();
   }

@@ -1,0 +1,735 @@
+import { Injectable, computed, signal } from '@angular/core';
+import { MAX_USUAL, type Backend, type Raw } from './data/backend';
+import { createBackend } from './data/create-backend';
+import { cleanCode, firstName, initial, monthKey, newCode, newId, parseDate, periodStart, todayStr, weekStart, CODE_LENGTH } from './format';
+import { t } from './i18n';
+import type { AppUser, Item, Member, Person, Repeat, TodoList, Usual } from './models';
+import type { Entry } from './parse';
+import { guessSection } from './sections';
+import { isShopping } from './words';
+
+export interface ItemInput {
+  text: string;
+  note?: string;
+  assignee?: string;
+  due?: string;
+  repeat?: Repeat;
+  /** When your phone should ring for this, in milliseconds; 0 for no reminder. */
+  remindAt?: number;
+  qty?: number;
+  price?: number;
+  /** Left out, a shopping list guesses it from the name. */
+  section?: string;
+  photo?: string;
+  urgent?: boolean;
+  rotate?: boolean;
+}
+
+/** Something that happened on a list: who added or ticked what, or asked everyone to look at it. */
+export interface Activity {
+  id: string;
+  at: number;
+  who: string;
+  kind: 'added' | 'done' | 'nudged';
+  listId: string;
+  /** The item's name; '' for 'nudged'. */
+  text: string;
+}
+
+/** How long one person waits between two "check the list" notifications. */
+export const NUDGE_EVERY = 3 * 60 * 1000;
+
+/**
+ * Where an open item sits on its list, smallest first. Dragging stores a position (Item.order);
+ * until then, things with a day come first (soonest on top), then the rest, newest first.
+ */
+export function pos(item: Item): number {
+  if (item.order) return item.order;
+  return item.due ? -4e12 + parseDate(item.due).getTime() / 86400000 : -item.createdAt;
+}
+
+export interface ListStats {
+  open: number;
+  done: number;
+  total: number;
+}
+
+/** You are always the app's lime; everyone else gets the next color in this order. */
+const MY_COLOR = '#D6F24A';
+const COLORS = ['#B8A6FF', '#FF9F5A', '#6FD3FF', '#FF8FB8', '#5EEAD4', '#FFD166'];
+const nobody = (): Person => ({ uid: '', name: t('Someone'), short: t('Someone'), initial: '?', color: '#7B808A', photo: '', me: false });
+const NO_ITEMS: Item[] = [];
+
+/** The signed-in user and their lists, as signals. Screens read from here and call the methods to change things. */
+@Injectable({ providedIn: 'root' })
+export class Store {
+  private backend: Backend | null = null;
+  private stopLists: (() => void) | null = null;
+  private readonly itemStops = new Map<string, () => void>();
+  private stopProfile: (() => void) | null = null;
+  /** Per list, the last change to your own name / picture that was sent, so a refused one is not sent in a loop. */
+  private readonly synced = new Map<string, string>();
+  private watchRun = 0;
+  /** An invite code from the address the site was opened with (…/?join=CODE): used once after sign-in. */
+  private linkCode = cleanCode(new URLSearchParams(location.search).get('join') ?? '');
+
+  /** 'loading' until we know whether someone is signed in, so the login screen never flashes. */
+  readonly auth = signal<'loading' | 'out' | 'in'>('loading');
+  readonly user = signal<AppUser | null>(null);
+  readonly error = signal<string | null>(null);
+  /** Set when a list was joined through a link, so the app can open it. */
+  readonly joined = signal<string | null>(null);
+
+  /** null = not loaded yet (screens show placeholders of the same size). Oldest list first. */
+  readonly lists = signal<TodoList[] | null>(null);
+  private readonly itemMap = signal<ReadonlyMap<string, Item[]>>(new Map());
+  readonly today = signal(todayStr());
+
+  /** Called when you add or tick something, and when you press "notify everybody" (see push.ts). */
+  onChange: (listId: string, kind: 'added' | 'done', text: string) => void = () => {};
+  onNudge: (listId: string) => void = () => {};
+  /** Your own picture as a small data: URL, or '' for the colored letter. */
+  readonly photo = signal('');
+  private readonly profileLoaded = signal(false);
+
+  private readonly listMap = computed(() => new Map((this.lists() ?? []).map((l) => [l.id, l])));
+  readonly allItems = computed(() => (this.lists() ?? []).flatMap((l) => this.itemMap().get(l.id) ?? NO_ITEMS));
+  /** True once every list and what is on it has arrived. */
+  readonly loaded = computed(() => {
+    const lists = this.lists();
+    return !!lists && lists.every((l) => this.itemMap().has(l.id));
+  });
+
+  /** Everyone on any of your lists, with the color and the letter or picture they are shown with. */
+  readonly people = computed(() => {
+    const me = this.user();
+    const seen = new Map<string, Member>();
+    const photos = new Map<string, string>();
+    for (const list of this.lists() ?? []) {
+      for (const m of list.members) {
+        const known = seen.get(m.uid);
+        if (!known || m.joinedAt < known.joinedAt) seen.set(m.uid, m);
+        if (m.photo && !photos.has(m.uid)) photos.set(m.uid, m.photo);
+      }
+    }
+    const map = new Map<string, Person>();
+    if (me) {
+      // Until your own settings have arrived, the picture your lists already carry is shown.
+      const photo = this.profileLoaded() ? this.photo() : (photos.get(me.uid) ?? '');
+      map.set(me.uid, { uid: me.uid, name: me.name, short: t('You'), initial: initial(me.name), color: MY_COLOR, photo, me: true });
+    }
+    [...seen.values()]
+      .filter((m) => m.uid !== me?.uid)
+      .sort((a, b) => a.joinedAt - b.joinedAt || a.uid.localeCompare(b.uid))
+      .forEach((m, i) =>
+        map.set(m.uid, {
+          uid: m.uid,
+          name: m.name,
+          short: firstName(m.name),
+          initial: initial(m.name),
+          color: COLORS[i % COLORS.length],
+          photo: photos.get(m.uid) ?? '',
+          me: false,
+        }),
+      );
+    return map;
+  });
+
+  /** What has been ticked since Monday, per person, next to everything still open. */
+  readonly week = computed(() => {
+    const since = weekStart(this.today());
+    const counts = new Map<string, number>();
+    let open = 0;
+    for (const item of this.allItems()) {
+      if (!this.isDone(item)) open++;
+      else if (item.doneAt >= since) counts.set(item.doneBy, (counts.get(item.doneBy) ?? 0) + 1);
+    }
+    const byPerson = [...counts].map(([uid, n]) => ({ person: this.person(uid), n })).sort((a, b) => b.n - a.n);
+    const done = byPerson.reduce((sum, p) => sum + p.n, 0);
+    return { byPerson, done, open, total: done + open };
+  });
+
+  async start(): Promise<void> {
+    document.addEventListener('visibilitychange', () => this.today.set(todayStr()));
+    try {
+      this.backend = await createBackend();
+      await this.backend.start((user) => this.setUser(user));
+    } catch (e) {
+      this.error.set(message(e));
+      this.auth.set('out');
+    }
+  }
+
+  async signIn(): Promise<void> {
+    if (!this.backend) return;
+    this.error.set(null);
+    try {
+      await this.backend.signIn();
+    } catch (e) {
+      this.error.set(message(e));
+    }
+  }
+
+  async signOut(): Promise<void> {
+    try {
+      await this.backend?.signOut();
+    } catch (e) {
+      this.error.set(message(e));
+    }
+  }
+
+  // ───────── Reading ─────────
+
+  list(id: string | null): TodoList | undefined {
+    return id ? this.listMap().get(id) : undefined;
+  }
+
+  /** A list's items; null while they are still loading. */
+  items(listId: string): Item[] | null {
+    return this.itemMap().get(listId) ?? null;
+  }
+
+  person(uid: string): Person {
+    return this.people().get(uid) ?? nobody();
+  }
+
+  /** The people who are on a list right now. */
+  membersOf(list: TodoList): Person[] {
+    return list.members.filter((m) => m.active).map((m) => this.person(m.uid));
+  }
+
+  /** When your phone rings for this item, in milliseconds; 0 when you set no reminder (or it has passed). */
+  reminder(item: Item): number {
+    const at = item.reminders[this.user()?.uid ?? ''] ?? 0;
+    return at > Date.now() ? at : 0;
+  }
+
+  /** A repeating item counts as open again once a new day / week / month has started. */
+  isDone(item: Item): boolean {
+    if (!item.done) return false;
+    return !item.repeat || item.doneAt >= periodStart(item.repeat, this.today());
+  }
+
+  /** Still to do: urgent things first, then in their order (see pos). */
+  openItems(listId: string): Item[] {
+    return (this.items(listId) ?? [])
+      .filter((i) => !this.isDone(i))
+      .sort((a, b) => Number(b.urgent) - Number(a.urgent) || pos(a) - pos(b) || b.createdAt - a.createdAt);
+  }
+
+  /** Ticked off, most recent first. */
+  doneItems(listId: string): Item[] {
+    return (this.items(listId) ?? []).filter((i) => this.isDone(i)).sort((a, b) => b.doneAt - a.doneAt);
+  }
+
+  stats(listId: string): ListStats {
+    const items = this.items(listId) ?? [];
+    const done = items.filter((i) => this.isDone(i)).length;
+    return { open: items.length - done, done, total: items.length };
+  }
+
+  /** What the open and the ticked things cost, for items that have a price. `priced` is false when none has. */
+  totals(listId: string): { open: number; done: number; priced: boolean } {
+    let open = 0;
+    let done = 0;
+    let priced = false;
+    for (const item of this.items(listId) ?? []) {
+      if (!item.price) continue;
+      priced = true;
+      if (this.isDone(item)) done += item.price * item.qty;
+      else open += item.price * item.qty;
+    }
+    return { open, done, priced };
+  }
+
+  /** Things this list gets ticked often that are not on it right now: offered again with one tap. */
+  usualFor(listId: string): Usual[] {
+    const list = this.list(listId);
+    if (!list) return [];
+    const open = new Set(this.openItems(listId).map((i) => i.text.toLowerCase()));
+    return list.usual.filter((u) => u.n >= 2 && !open.has(u.name.toLowerCase())).slice(0, 8);
+  }
+
+  /** How many things each person ticked on a list in a month ('YYYY-MM'), most first. */
+  monthly(listId: string, month: string): { person: Person; n: number }[] {
+    const list = this.list(listId);
+    if (!list) return [];
+    // Ticks whose items are gone (cleared, or a repeating item ticked again since) plus the ones still on the list.
+    const counts = new Map<string, number>(Object.entries(list.stats[month] ?? {}));
+    for (const item of this.items(listId) ?? []) {
+      if (item.done && item.doneBy && monthKey(item.doneAt) === month) counts.set(item.doneBy, (counts.get(item.doneBy) ?? 0) + 1);
+    }
+    for (const m of list.members) if (m.active && !counts.has(m.uid)) counts.set(m.uid, 0);
+    return [...counts].map(([uid, n]) => ({ person: this.person(uid), n })).sort((a, b) => b.n - a.n);
+  }
+
+  /** The last "check the list" on a list: who pressed it and when. Null when nobody has. */
+  lastNudge(list: TodoList): { by: string; at: number } | null {
+    let last: { by: string; at: number } | null = null;
+    for (const [by, at] of Object.entries(list.nudges)) if (!last || at > last.at) last = { by, at };
+    return last;
+  }
+
+  /** Who added or ticked what (and who asked everyone to look), newest first. For one list, or for all of them. */
+  activity(listId: string | null, limit: number): Activity[] {
+    const lists = listId ? [this.list(listId)].filter((l): l is TodoList => !!l) : (this.lists() ?? []);
+    const out: Activity[] = [];
+    for (const list of lists) {
+      for (const item of this.items(list.id) ?? []) {
+        const base = { listId: list.id, text: item.text };
+        if (item.createdAt && item.addedBy) out.push({ ...base, id: `a-${item.id}`, at: item.createdAt, who: item.addedBy, kind: 'added' });
+        if (item.done && item.doneAt && item.doneBy) out.push({ ...base, id: `d-${item.id}`, at: item.doneAt, who: item.doneBy, kind: 'done' });
+      }
+      for (const [who, at] of Object.entries(list.nudges)) out.push({ id: `n-${list.id}-${who}`, at, who, kind: 'nudged', listId: list.id, text: '' });
+    }
+    return out.sort((a, b) => b.at - a.at).slice(0, limit);
+  }
+
+  // ───────── Lists ─────────
+
+  createList(name: string): TodoList | null {
+    const user = this.user();
+    const clean = name.trim();
+    if (!user || !this.backend || !clean) return null;
+    const now = Date.now();
+    const list: TodoList = {
+      id: newId(),
+      name: clean,
+      ownerId: user.uid,
+      inviteCode: newCode(),
+      createdAt: now,
+      members: [{ uid: user.uid, name: user.name, photo: this.photo(), joinedAt: now, active: true, muted: false }],
+      usual: [],
+      nudges: {},
+      stats: {},
+    };
+    // Shown at once, with no items: the server copy replaces both when it arrives.
+    this.lists.update((lists) => [...(lists ?? []), list]);
+    this.itemMap.update((map) => new Map(map).set(list.id, []));
+    this.backend.createList(list);
+    return list;
+  }
+
+  renameList(id: string, name: string): boolean {
+    const clean = name.trim();
+    if (!clean || !this.list(id)) return false;
+    this.patchList(id, (l) => ({ ...l, name: clean }), { name: clean });
+    return true;
+  }
+
+  /** Switches notifications about changes on this list off or on, for you only. */
+  setMuted(listId: string, muted: boolean): void {
+    const uid = this.user()?.uid;
+    if (!uid) return;
+    this.patchList(
+      listId,
+      (l) => ({ ...l, members: l.members.map((m) => (m.uid === uid ? { ...m, muted } : m)) }),
+      { memberInfo: { [uid]: { muted } } },
+    );
+  }
+
+  /**
+   * "Notify everybody": asks everyone on the list to have a look. Returns 0 when it went out, or
+   * how many seconds you have to wait before you can press it again.
+   */
+  nudge(listId: string): number {
+    const uid = this.user()?.uid;
+    const list = this.list(listId);
+    if (!uid || !list) return 0;
+    const now = Date.now();
+    const wait = NUDGE_EVERY - (now - (list.nudges[uid] ?? 0));
+    if (wait > 0) return Math.ceil(wait / 1000);
+    this.patchList(listId, (l) => ({ ...l, nudges: { ...l.nudges, [uid]: now } }), { nudges: { [uid]: now } });
+    this.onNudge(listId);
+    return 0;
+  }
+
+  deleteList(id: string): void {
+    const list = this.list(id);
+    if (!list) return;
+    const itemIds = (this.items(id) ?? []).map((i) => i.id);
+    this.dropList(id);
+    this.backend?.deleteList(list, itemIds);
+  }
+
+  /** Takes someone off a list (yourself to leave it). Their name stays on what they ticked. */
+  removeMember(listId: string, uid: string): void {
+    const list = this.list(listId);
+    if (!list) return;
+    if (uid === this.user()?.uid) this.dropList(listId);
+    else {
+      this.lists.update((lists) =>
+        (lists ?? []).map((l) =>
+          l.id === listId ? { ...l, members: l.members.map((m) => (m.uid === uid ? { ...m, active: false } : m)) } : l,
+        ),
+      );
+    }
+    this.backend?.patchList(listId, { members: { [uid]: false } });
+  }
+
+  /** Makes a new invite code for a list; the old one stops working. */
+  newInviteCode(listId: string): void {
+    const list = this.list(listId);
+    const uid = this.user()?.uid;
+    if (!list || !uid) return;
+    const code = newCode();
+    this.lists.update((lists) => (lists ?? []).map((l) => (l.id === listId ? { ...l, inviteCode: code } : l)));
+    this.backend?.changeCode(list, code, uid);
+  }
+
+  /** Joins the list behind an invite code. Resolves to its id, or to a message saying why not. */
+  async join(text: string): Promise<{ listId?: string; error?: string }> {
+    const user = this.user();
+    const code = cleanCode(text);
+    if (!user || !this.backend) return { error: t('Sign in first.') };
+    if (code.length !== CODE_LENGTH) return { error: t('A code has {n} letters and numbers.', { n: CODE_LENGTH }) };
+    const already = (this.lists() ?? []).find((l) => l.inviteCode === code);
+    if (already) return { listId: already.id };
+    try {
+      return { listId: await this.backend.join(code, user, this.photo()) };
+    } catch (e) {
+      return { error: t(message(e)) };
+    }
+  }
+
+  // ───────── Items ─────────
+
+  addItem(listId: string, input: ItemInput, at = Date.now()): Item | null {
+    const uid = this.user()?.uid;
+    const list = this.list(listId);
+    const text = input.text.trim();
+    if (!uid || !text || !list) return null;
+    const item: Item = {
+      id: newId(),
+      listId,
+      text,
+      note: (input.note ?? '').trim(),
+      assignee: input.assignee ?? '',
+      due: input.repeat ? '' : (input.due ?? ''),
+      repeat: input.repeat ?? '',
+      done: false,
+      doneBy: '',
+      doneAt: 0,
+      addedBy: uid,
+      createdAt: at,
+      reminders: input.remindAt ? { [uid]: input.remindAt } : {},
+      qty: input.qty || 1,
+      price: input.price ?? 0,
+      section: input.section ?? (isShopping(list.name) ? guessSection(text) : ''),
+      photo: input.photo ?? '',
+      order: 0,
+      urgent: !!input.urgent,
+      rotate: !!input.rotate && !!input.repeat,
+    };
+    this.put(item);
+    this.onChange(listId, 'added', text);
+    return item;
+  }
+
+  /** Adds several things at once, in the order they were typed (the first one ends up on top). */
+  addMany(listId: string, entries: Entry[]): number {
+    const now = Date.now();
+    return entries.filter((entry, i) => this.addItem(listId, entry, now + entries.length - i)).length;
+  }
+
+  /** Saves changes to an item. Moving it to another list is a delete there and an add here. */
+  updateItem(item: Item, listId: string, input: ItemInput): void {
+    const uid = this.user()?.uid;
+    const text = input.text.trim();
+    if (!uid || !text) return;
+    // Only your own reminder changes; other people's stay as they set them.
+    const reminders = { ...item.reminders };
+    if (input.remindAt) reminders[uid] = input.remindAt;
+    else delete reminders[uid];
+    const next: Item = {
+      ...item,
+      listId,
+      text,
+      reminders,
+      note: (input.note ?? '').trim(),
+      assignee: input.assignee ?? '',
+      due: input.repeat ? '' : (input.due ?? ''),
+      repeat: input.repeat ?? '',
+      qty: input.qty || 1,
+      price: input.price ?? 0,
+      section: input.section ?? item.section,
+      photo: input.photo ?? '',
+      urgent: !!input.urgent,
+      rotate: !!input.rotate && !!input.repeat,
+    };
+    if (listId !== item.listId) {
+      this.remove(item);
+      next.order = 0;
+    }
+    this.put(next);
+  }
+
+  /** Ticks an item off, or puts it back. */
+  toggle(item: Item): void {
+    const uid = this.user()?.uid;
+    const list = this.list(item.listId);
+    if (!uid || !list) return;
+    const rotates = item.rotate && !!item.repeat;
+    if (this.isDone(item)) {
+      // Taken back: a chore that takes turns goes back to whoever had it.
+      const assignee = rotates ? this.turn(list, item.assignee, -1) : item.assignee;
+      this.put({ ...item, assignee, done: false, doneBy: '', doneAt: 0 });
+      if (!item.repeat) this.bumpUsual(list, item.text, -1);
+      return;
+    }
+    // A repeating item that was ticked in an earlier day / week / month: that tick stays in the month's counts.
+    if (item.done) this.archive(item.listId, [item]);
+    const assignee = rotates ? this.turn(list, item.assignee || uid, 1) : item.assignee;
+    this.put({ ...item, assignee, done: true, doneBy: uid, doneAt: Date.now() });
+    if (!item.repeat) this.bumpUsual(list, item.text, 1);
+    this.onChange(item.listId, 'done', item.text);
+  }
+
+  /** "I'll do it": puts your name on something nobody has taken, or takes it off again. */
+  claim(item: Item): void {
+    const uid = this.user()?.uid;
+    if (!uid) return;
+    this.put({ ...item, assignee: item.assignee === uid ? '' : uid });
+  }
+
+  /** Puts an item at a new place on its list (after dragging it), optionally in another shop section. */
+  moveItem(item: Item, order: number, section = item.section): void {
+    this.put({ ...item, order, section });
+  }
+
+  deleteItem(item: Item): void {
+    if (item.done) this.archive(item.listId, [item]);
+    this.remove(item);
+  }
+
+  /** Removes everything that is ticked off on a list (repeating items stay: they come back). */
+  clearDone(listId: string): number {
+    const gone = this.doneItems(listId).filter((i) => !i.repeat);
+    if (!gone.length) return 0;
+    const ids = new Set(gone.map((i) => i.id));
+    this.archive(listId, gone);
+    this.setItems(listId, (items) => items.filter((i) => !ids.has(i.id)));
+    this.backend?.deleteItems(listId, [...ids]);
+    return gone.length;
+  }
+
+  // ───────── You ─────────
+
+  /** Sets your picture ('' removes it). Everyone on your lists sees it instead of your letter. */
+  setPhoto(photo: string): void {
+    const uid = this.user()?.uid;
+    if (!uid || !this.backend) return;
+    this.photo.set(photo);
+    this.profileLoaded.set(true);
+    this.backend.setProfile(uid, { photo });
+    this.syncMe();
+  }
+
+  /** Saves something into your own settings (language, where notifications go). */
+  saveProfile(patch: Raw): void {
+    const uid = this.user()?.uid;
+    if (uid) this.backend?.setProfile(uid, patch);
+  }
+
+  /** Proof of who you are for the notification sender; null when signed out or in the local preview. */
+  async idToken(): Promise<string | null> {
+    try {
+      return this.user() ? ((await this.backend?.idToken()) ?? null) : null;
+    } catch {
+      return null;
+    }
+  }
+
+  // ───────── Internals ─────────
+
+  /** Changes show on screen in the same instant; the stored copy follows. */
+  private put(item: Item): void {
+    this.setItems(item.listId, (items) => [...items.filter((i) => i.id !== item.id), item]);
+    this.backend?.setItem(item);
+  }
+
+  private remove(item: Item): void {
+    this.setItems(item.listId, (items) => items.filter((i) => i.id !== item.id));
+    this.backend?.deleteItems(item.listId, [item.id]);
+  }
+
+  /** Changes a list on screen at once and sends `patch` (in the stored shape) after it. */
+  private patchList(id: string, change: (list: TodoList) => TodoList, patch: Raw): void {
+    this.lists.update((lists) => (lists ?? []).map((l) => (l.id === id ? change(l) : l)));
+    this.backend?.patchList(id, patch);
+  }
+
+  /** Whose turn it is after (step 1) or before (step -1) this person, among the people on the list now. */
+  private turn(list: TodoList, uid: string, step: number): string {
+    const members = list.members.filter((m) => m.active);
+    if (members.length < 2) return uid;
+    const index = members.findIndex((m) => m.uid === uid);
+    return members[(Math.max(index, 0) + step + members.length) % members.length].uid;
+  }
+
+  /** Counts a tick (or takes one back) for the list's "usual" row. */
+  private bumpUsual(list: TodoList, name: string, step: number): void {
+    const key = name.trim().toLowerCase();
+    let usual = list.usual.map((u) => (u.name.toLowerCase() === key ? { ...u, n: u.n + step } : u));
+    // A new one goes in front, so among things ticked equally often the recent ones are kept.
+    if (step > 0 && !usual.some((u) => u.name.toLowerCase() === key)) usual.unshift({ name: name.trim(), n: 1 });
+    usual = usual
+      .filter((u) => u.n > 0)
+      .sort((a, b) => b.n - a.n)
+      .slice(0, MAX_USUAL);
+    this.patchList(list.id, (l) => ({ ...l, usual }), { usual });
+  }
+
+  /**
+   * Adds the ticks of items that are about to disappear (cleared, deleted, or a repeating item
+   * being ticked again) to the list's counts per month, so the monthly summary stays complete.
+   */
+  private archive(listId: string, items: Item[]): void {
+    const list = this.list(listId);
+    if (!list) return;
+    const patch: Record<string, Record<string, number>> = {};
+    for (const item of items) {
+      if (!item.done || !item.doneBy || !item.doneAt) continue;
+      const month = monthKey(item.doneAt);
+      patch[month] ??= {};
+      patch[month][item.doneBy] = (patch[month][item.doneBy] ?? list.stats[month]?.[item.doneBy] ?? 0) + 1;
+    }
+    if (!Object.keys(patch).length) return;
+    const stats = { ...list.stats };
+    for (const month of Object.keys(patch)) stats[month] = { ...stats[month], ...patch[month] };
+    this.patchList(listId, (l) => ({ ...l, stats }), { stats: patch });
+  }
+
+  private setItems(listId: string, change: (items: Item[]) => Item[]): void {
+    this.itemMap.update((map) => new Map(map).set(listId, change(map.get(listId) ?? [])));
+  }
+
+  private dropList(id: string): void {
+    this.lists.update((lists) => (lists ?? []).filter((l) => l.id !== id));
+  }
+
+  private setUser(user: AppUser | null): void {
+    if (this.auth() !== 'loading' && (user?.uid ?? null) === (this.user()?.uid ?? null)) return;
+    this.stopLists?.();
+    this.stopLists = null;
+    for (const stop of this.itemStops.values()) stop();
+    this.itemStops.clear();
+    this.stopProfile?.();
+    this.stopProfile = null;
+    this.synced.clear();
+    const run = ++this.watchRun;
+    this.user.set(user);
+    this.lists.set(null);
+    this.itemMap.set(new Map());
+    this.photo.set('');
+    this.profileLoaded.set(false);
+    this.auth.set(user ? 'in' : 'out');
+    const backend = this.backend;
+    if (!user || !backend) return;
+
+    backend
+      .watchLists(
+        user.uid,
+        (lists) => run === this.watchRun && this.onLists(run, user, lists),
+        (text) => this.error.set(text),
+      )
+      .then((stop) => {
+        if (run === this.watchRun) this.stopLists = stop;
+        else stop();
+      })
+      .catch((e) => this.error.set(message(e)));
+
+    backend
+      .watchProfile(
+        user.uid,
+        (profile) => {
+          if (run !== this.watchRun) return;
+          this.photo.set(profile.photo);
+          this.profileLoaded.set(true);
+          this.syncMe();
+        },
+        (text) => this.error.set(text),
+      )
+      .then((stop) => {
+        if (run === this.watchRun) this.stopProfile = stop;
+        else stop();
+      })
+      .catch((e) => this.error.set(message(e)));
+
+    if (this.linkCode) {
+      const code = this.linkCode;
+      this.linkCode = '';
+      history.replaceState(null, '', location.pathname);
+      void this.join(code).then((result) => {
+        if (result.listId) this.joined.set(result.listId);
+        else if (result.error) this.error.set(result.error);
+      });
+    }
+  }
+
+  private onLists(run: number, user: AppUser, lists: TodoList[]): void {
+    const backend = this.backend;
+    if (!backend) return;
+    lists.sort((a, b) => a.createdAt - b.createdAt || a.id.localeCompare(b.id));
+    this.lists.set(lists);
+
+    const ids = new Set(lists.map((l) => l.id));
+    for (const [id, stop] of this.itemStops) {
+      if (ids.has(id)) continue;
+      stop();
+      this.itemStops.delete(id);
+      this.itemMap.update((map) => {
+        const next = new Map(map);
+        next.delete(id);
+        return next;
+      });
+    }
+    for (const list of lists) {
+      if (!this.itemStops.has(list.id)) {
+        this.itemStops.set(list.id, () => {});
+        backend
+          .watchItems(
+            list.id,
+            (items) => run === this.watchRun && this.itemStops.has(list.id) && this.setItems(list.id, () => items),
+            // A list we just left or that was deleted answers with "no permission": nothing to report.
+            (text) => this.itemStops.has(list.id) && this.list(list.id) && this.error.set(text),
+          )
+          .then((stop) => {
+            if (run === this.watchRun && this.itemStops.has(list.id)) this.itemStops.set(list.id, stop);
+            else stop();
+          })
+          .catch((e) => this.error.set(message(e)));
+      }
+    }
+    this.syncMe();
+  }
+
+  /**
+   * Keeps what others see for you on every list (your name and your picture) the same as your
+   * Google account's name and the picture you chose.
+   */
+  private syncMe(): void {
+    const user = this.user();
+    const backend = this.backend;
+    if (!user || !backend) return;
+    for (const list of this.lists() ?? []) {
+      const mine = list.members.find((m) => m.uid === user.uid);
+      if (!mine) continue;
+      const patch: Record<string, string> = {};
+      if (mine.name !== user.name) patch['name'] = user.name;
+      if (this.profileLoaded() && mine.photo !== this.photo()) patch['photo'] = this.photo();
+      const change = JSON.stringify(patch);
+      if (change === '{}') {
+        this.synced.delete(list.id);
+      } else if (this.synced.get(list.id) !== change) {
+        this.synced.set(list.id, change);
+        backend.patchList(list.id, { memberInfo: { [user.uid]: patch } });
+      }
+    }
+  }
+}
+
+function message(e: unknown): string {
+  if (e && typeof e === 'object' && 'message' in e) return String((e as { message: unknown }).message);
+  return String(e);
+}

@@ -1,0 +1,136 @@
+name: Build and publish
+
+# On every push to main (or when started by hand from the Actions tab):
+#   1. builds a signed APK                    -> "Artifacts" on the run, and the "latest" release
+#   2. publishes the website (iPhone version) -> Firebase Hosting
+#   3. publishes the same build as an over-the-air update that installed Android apps pick up
+# Steps 2 and 3 are skipped until the FIREBASE_SERVICE_ACCOUNT secret exists.
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write # only needed to publish the "latest" release
+
+concurrency:
+  group: build-apk
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      # Every build gets a higher number, so a new APK installs over the old one and the app can
+      # tell which over-the-air update is newer.
+      BUILD: ${{ github.run_number }}
+      VERSION: 1.0.${{ github.run_number }}
+      VERSION_CODE: ${{ github.run_number }}
+      VERSION_NAME: 1.0.${{ github.run_number }}
+    steps:
+      - uses: actions/checkout@v6
+
+      - name: Check the Firebase config
+        env:
+          GOOGLE_SERVICES_JSON: ${{ secrets.GOOGLE_SERVICES_JSON }}
+        run: |
+          # Optional: keep the file out of the repo by storing its contents in a secret instead.
+          if [ -n "$GOOGLE_SERVICES_JSON" ]; then
+            printf '%s' "$GOOGLE_SERVICES_JSON" > android/app/google-services.json
+          fi
+          if [ ! -s android/app/google-services.json ]; then
+            echo "::error::android/app/google-services.json is missing. Download it from the Firebase console and commit it."
+            exit 1
+          fi
+          node -e '
+            const config = require("./android/app/google-services.json");
+            const id = "com.reminder.personal";
+            const app = (config.client || []).find((c) => c.client_info?.android_client_info?.package_name === id);
+            if (!app) {
+              console.log(`::error::google-services.json has no Android app with the package name ${id}. Register the app in Firebase with exactly that name.`);
+              process.exit(1);
+            }
+            if (!(app.oauth_client || []).some((c) => c.client_type === 3)) {
+              console.log("::error::google-services.json was downloaded before Google sign-in was enabled. Enable Google under Authentication > Sign-in method, then download the file again.");
+              process.exit(1);
+            }
+            if (!(app.oauth_client || []).some((c) => c.client_type === 1)) {
+              console.log("::warning::No SHA-1 fingerprint is registered for the Android app in Firebase, so Google sign-in will fail on the phone. Add the SHA-1 from signing/README.txt, then download google-services.json again.");
+            }
+            // The project the website and the updates are published to.
+            require("fs").appendFileSync(process.env.GITHUB_ENV, `FIREBASE_PROJECT=${config.project_info.project_id}\n`);
+          '
+
+      - name: Load the signing key
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+        run: |
+          if [ -z "$KEYSTORE_BASE64" ] || [ -z "$KEYSTORE_PASSWORD" ]; then
+            echo "::error::Add the repository secrets KEYSTORE_BASE64 and KEYSTORE_PASSWORD."
+            exit 1
+          fi
+          printf '%s' "$KEYSTORE_BASE64" | base64 --decode > "$RUNNER_TEMP/release.keystore"
+          echo "KEYSTORE_FILE=$RUNNER_TEMP/release.keystore" >> "$GITHUB_ENV"
+
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 22
+          cache: npm
+
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: 21
+          cache: gradle
+
+      - name: Build the web app
+        run: |
+          npm ci
+          node tools/ci/stamp.mjs
+          npm run build
+          npx cap sync android
+
+      - name: Build the APK
+        working-directory: android
+        env:
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: reminder
+        run: |
+          chmod +x gradlew
+          ./gradlew assembleRelease --no-daemon
+          cp app/build/outputs/apk/release/app-release.apk "$GITHUB_WORKSPACE/reminder.apk"
+
+      - uses: actions/upload-artifact@v6
+        with:
+          name: reminder-apk
+          path: reminder.apk
+          if-no-files-found: error
+
+      # A fixed "latest" release, so the newest APK can be downloaded straight from the phone's browser.
+      - name: Publish as the latest release
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release delete latest --yes --cleanup-tag || true
+          gh release create latest reminder.apk \
+            --target "$GITHUB_SHA" \
+            --title "Reminder $VERSION_NAME" \
+            --notes "Built from $GITHUB_SHA. Download reminder.apk on your phone and open it to install or update."
+
+      # Only after the APK built, so a broken build is never offered to installed apps.
+      - name: Publish the website and the over-the-air update
+        env:
+          FIREBASE_SERVICE_ACCOUNT: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
+        run: |
+          if [ -z "$FIREBASE_SERVICE_ACCOUNT" ]; then
+            echo "::warning::The FIREBASE_SERVICE_ACCOUNT secret is not set, so the website and the over-the-air update were not published."
+            exit 0
+          fi
+          printf '%s' "$FIREBASE_SERVICE_ACCOUNT" > "$RUNNER_TEMP/firebase-key.json"
+          export GOOGLE_APPLICATION_CREDENTIALS="$RUNNER_TEMP/firebase-key.json"
+          node tools/ci/make-update.mjs
+          npx -y firebase-tools@15 deploy --only hosting --project "$FIREBASE_PROJECT" --non-interactive

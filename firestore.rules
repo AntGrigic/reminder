@@ -1,0 +1,105 @@
+rules_version = '2';
+
+// Lists are shared: everyone on a list can read it and change what is on it.
+//
+//   lists/{listId}              members { uid: true | false }, memberInfo { uid: { name, photo, joinedAt, muted } },
+//                               name, ownerId, inviteCode, createdAt,
+//                               usual [ { name, n } ], nudges { uid: time }, stats { month: { uid: n } },
+//                               nudgeSent { uid: time }        (written only by the notification sender)
+//   lists/{listId}/items/{id}   the things to do
+//   invites/{code}              listId, createdBy, createdAt   (turns an invite code into a list)
+//   users/{uid}                 photo, lang, tokens            (your own settings; tokens = where your
+//                                                               notifications are sent)
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function signedIn() {
+      return request.auth != null;
+    }
+
+    // True for people who are on the list right now (false or missing = not on it).
+    function onList(list) {
+      return signedIn() && list.members[request.auth.uid] == true;
+    }
+
+    function listPath(listId) {
+      return /databases/$(database)/documents/lists/$(listId);
+    }
+
+    match /lists/{listId} {
+      allow read: if onList(resource.data);
+
+      // A new list belongs to the person who makes it, and starts with only them on it.
+      allow create: if signedIn()
+        && request.resource.data.ownerId == request.auth.uid
+        && request.resource.data.members.size() == 1
+        && request.resource.data.members[request.auth.uid] == true;
+
+      allow update: if signedIn() && (ownerChange() || memberChange() || joining());
+
+      allow delete: if signedIn() && resource.data.ownerId == request.auth.uid;
+
+      // The owner can change anything except who the owner is.
+      function ownerChange() {
+        return resource.data.ownerId == request.auth.uid
+          && request.resource.data.ownerId == request.auth.uid;
+      }
+
+      // Other people on the list can rename it, fix their own name and settings, take themselves
+      // off, and keep the list's shared counters (usual things, ticks per month) up to date.
+      // They cannot add or remove anyone else, or change the invite code. "Check the list" can
+      // only be pressed in your own name.
+      function memberChange() {
+        return onList(resource.data)
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['name', 'members', 'memberInfo', 'usual', 'nudges', 'stats'])
+          && request.resource.data.members.diff(resource.data.members).affectedKeys().hasOnly([request.auth.uid])
+          && request.resource.data.memberInfo.diff(resource.data.memberInfo).affectedKeys().hasOnly([request.auth.uid])
+          && request.resource.data.get('nudges', {}).diff(resource.data.get('nudges', {})).affectedKeys().hasOnly([request.auth.uid]);
+      }
+
+      // Someone who is not on the list can put themselves on it, and nothing else, if they
+      // know the list's current invite code (they send it along as memberInfo.<uid>.via).
+      function joining() {
+        return resource.data.inviteCode is string
+          && resource.data.inviteCode.size() == 8
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['members', 'memberInfo'])
+          && request.resource.data.members.diff(resource.data.members).affectedKeys().hasOnly([request.auth.uid])
+          && request.resource.data.members[request.auth.uid] == true
+          && request.resource.data.memberInfo.diff(resource.data.memberInfo).affectedKeys().hasOnly([request.auth.uid])
+          && request.resource.data.memberInfo[request.auth.uid].via == resource.data.inviteCode;
+      }
+
+      match /items/{itemId} {
+        allow read, write: if onList(get(listPath(listId)).data);
+      }
+    }
+
+    // Your own settings: your picture, your language, and the address of your phone(s) for
+    // notifications. Nobody else can read them (the notification sender uses the project's own
+    // key, which these rules do not apply to). Others see the copy of your picture that sits in
+    // the lists you share.
+    match /users/{uid} {
+      allow read: if signedIn() && request.auth.uid == uid;
+      allow write: if signedIn() && request.auth.uid == uid
+        && (!('photo' in request.resource.data)
+          || (request.resource.data.photo is string && request.resource.data.photo.size() <= 40000));
+    }
+
+    match /invites/{code} {
+      // Reading one invite needs its exact code. Listing them all is not allowed.
+      allow get: if signedIn();
+      allow list: if false;
+
+      // Only for a list you are on, and only for the code that list really has
+      // (getAfter: the list and its invite are written together).
+      allow create: if signedIn()
+        && request.resource.data.createdBy == request.auth.uid
+        && onList(getAfter(listPath(request.resource.data.listId)).data)
+        && getAfter(listPath(request.resource.data.listId)).data.inviteCode == code;
+
+      allow delete: if signedIn()
+        && (resource.data.createdBy == request.auth.uid
+          || get(listPath(resource.data.listId)).data.ownerId == request.auth.uid);
+    }
+  }
+}

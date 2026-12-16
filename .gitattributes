@@ -1,0 +1,8 @@
+# Keep Unix line endings everywhere (the Gradle wrapper script breaks with Windows ones).
+* text=auto eol=lf
+*.bat text eol=crlf
+
+*.png binary
+*.jar binary
+*.woff2 binary
+*.keystore binary

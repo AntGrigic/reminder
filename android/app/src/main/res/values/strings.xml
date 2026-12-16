@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">Reminder</string>
+    <string name="title_activity_main">Reminder</string>
+    <string name="package_name">com.reminder.personal</string>
+    <string name="custom_url_scheme">com.reminder.personal</string>
+</resources>

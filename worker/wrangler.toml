@@ -1,0 +1,5 @@
+# Only needed when deploying from the command line (npx wrangler deploy).
+# Pasting index.js into the Cloudflare dashboard works just as well; see the README.
+name = "reminder-notify"
+main = "index.js"
+compatibility_date = "2025-06-01"

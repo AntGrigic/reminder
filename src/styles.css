@@ -1,0 +1,1832 @@
+/* ───────── Fonts (bundled with the app; "block" so text never swaps font after it is drawn) ───────── */
+@font-face {
+  font-family: 'Inter';
+  font-style: normal;
+  font-weight: 100 900;
+  font-display: block;
+  src: url('/fonts/inter-latin-wght-normal.woff2') format('woff2');
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+@font-face {
+  font-family: 'Inter';
+  font-style: normal;
+  font-weight: 100 900;
+  font-display: block;
+  src: url('/fonts/inter-latin-ext-wght-normal.woff2') format('woff2');
+  unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C0, U+2113, U+2C60-2C7F, U+A720-A7FF;
+}
+@font-face {
+  font-family: 'Space Grotesk';
+  font-style: normal;
+  font-weight: 300 700;
+  font-display: block;
+  src: url('/fonts/space-grotesk-latin-wght-normal.woff2') format('woff2');
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+@font-face {
+  font-family: 'Space Grotesk';
+  font-style: normal;
+  font-weight: 300 700;
+  font-display: block;
+  src: url('/fonts/space-grotesk-latin-ext-wght-normal.woff2') format('woff2');
+  unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C0, U+2113, U+2C60-2C7F, U+A720-A7FF;
+}
+
+/* ───────── Tokens (dark only) ───────── */
+:root {
+  --bg: #0f1012;
+  --surface: #1b1d22;
+  --raised: #24272d;
+  --line: #2a2d34;
+  --ring: #7b808a;
+  --text: #f3f4ef;
+  --muted: #a3a7b0;
+  --lime: #d6f24a;
+  --ink: #14160f;
+  --ink-soft: #2b3114;
+  --ink-faint: #3d4520;
+  --danger: #ff9b8f;
+  --display: 'Space Grotesk', 'Inter', system-ui, sans-serif;
+
+  /* Space taken by the status bar / gesture bar (set by Capacitor on Android). */
+  --sat: var(--safe-area-inset-top, env(safe-area-inset-top, 0px));
+  --sab: var(--safe-area-inset-bottom, env(safe-area-inset-bottom, 0px));
+}
+
+/* ───────── Base ───────── */
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+html,
+body {
+  height: 100%;
+  margin: 0;
+  background: var(--bg);
+  overscroll-behavior: none;
+}
+body {
+  display: flex;
+  justify-content: center;
+  color: var(--text);
+  font: 400 15px/1.35 'Inter', system-ui, sans-serif;
+  -webkit-font-smoothing: antialiased;
+  -webkit-tap-highlight-color: transparent;
+  -webkit-text-size-adjust: 100%;
+  user-select: none;
+}
+h1,
+h2,
+h3,
+p {
+  margin: 0;
+}
+h1 {
+  font: 600 24px/28px var(--display);
+  letter-spacing: -0.02em;
+}
+h2 {
+  font: 600 16px/20px var(--display);
+}
+button {
+  font: inherit;
+  color: inherit;
+  border: 0;
+  padding: 0;
+  background: none;
+  cursor: pointer;
+  text-align: left;
+}
+/* Every tap answers with a soft press, and state changes (selected, on/off) ease instead of snapping. */
+button {
+  transition:
+    transform 0.14s ease,
+    opacity 0.14s ease,
+    background-color 0.2s ease,
+    border-color 0.2s ease,
+    color 0.2s ease,
+    box-shadow 0.2s ease;
+}
+button:active:not(:disabled) {
+  transform: scale(0.97);
+  opacity: 0.85;
+}
+/* Wide rows only dim: scaling them would look like the list is moving. */
+.row:active:not(:disabled),
+.item-main:active:not(:disabled),
+.task-main:active:not(:disabled) {
+  transform: none;
+  opacity: 0.6;
+}
+input {
+  font: inherit;
+  color: inherit;
+  min-width: 0;
+  user-select: text;
+}
+input::placeholder {
+  color: var(--muted);
+}
+input[type='date'],
+input[type='datetime-local'] {
+  color-scheme: dark;
+}
+/* iPhones zoom the whole page in when a field with smaller text gets focus. 16px prevents that jump. */
+@supports (-webkit-touch-callout: none) {
+  input {
+    font-size: 16px !important;
+  }
+  .what {
+    font-size: 24px !important;
+  }
+}
+:focus-visible {
+  outline: 2px solid var(--lime);
+  outline-offset: 2px;
+}
+input:focus-visible {
+  outline: none;
+}
+img {
+  display: block;
+}
+i {
+  font-style: normal;
+}
+.icon {
+  display: inline-flex;
+  flex-shrink: 0;
+}
+.faint {
+  color: var(--muted);
+}
+.muted-sm {
+  font-size: 13px;
+  line-height: 18px;
+  color: var(--muted);
+}
+.muted-xs {
+  font-size: 12px;
+  line-height: 16px;
+  color: var(--muted);
+}
+.clip {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.label {
+  font-size: 12px;
+  line-height: 18px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+/* Placeholder shown while data loads: same box as the real thing, so nothing moves when it arrives. */
+.skel {
+  color: transparent !important;
+  background: rgba(255, 255, 255, 0.07) !important;
+  border-color: transparent !important;
+}
+.skel > * {
+  visibility: hidden;
+}
+
+/* ───────── App frame ───────── */
+app-root {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  max-width: 480px;
+  height: 100%;
+  /* "clip", not "hidden": a hidden box can still be scrolled by the browser (for example when a
+     field gets focus), which would shove the whole app sideways. A clipped box cannot. */
+  overflow: clip;
+  padding-top: var(--sat);
+  background: var(--bg);
+}
+.boot {
+  position: relative;
+  flex: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.scroll {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: none;
+  padding: 20px 20px 24px;
+}
+.scroll::-webkit-scrollbar {
+  display: none;
+}
+.screen {
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+}
+.nav {
+  position: relative;
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  height: 64px;
+  margin: 0 20px calc(16px + var(--sab));
+  padding: 0 10px;
+  border-radius: 32px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+}
+.nav button {
+  width: 48px;
+  height: 48px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 50%;
+  color: var(--muted);
+}
+.nav button.on {
+  color: var(--lime);
+}
+.nav .nav-add {
+  width: 52px;
+  height: 52px;
+  background: var(--lime);
+  color: var(--ink);
+}
+app-root.keyboard .nav {
+  display: none;
+}
+/* The "add an item" bar under a list, in the place of the bottom bar. */
+.addbar {
+  position: relative;
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 56px;
+  margin: 0 20px calc(16px + var(--sab));
+  padding: 0 6px 0 18px;
+  border-radius: 28px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  transition: border-color 0.2s ease;
+}
+.addbar:focus-within {
+  border-color: var(--lime);
+}
+.addbar input {
+  flex: 1;
+  height: 44px;
+  padding: 0;
+  border: 0;
+  background: none;
+}
+.round {
+  width: 44px;
+  height: 44px;
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 50%;
+  background: var(--lime);
+  color: var(--ink);
+}
+.round.dim {
+  opacity: 0.45;
+}
+app-root.keyboard .addbar {
+  margin-bottom: 10px;
+}
+
+/* ───────── Shared pieces ───────── */
+.pagebar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-height: 48px;
+}
+.pagebar-main {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+}
+.pagebar h1 {
+  min-width: 0;
+}
+.backbtn {
+  width: 44px;
+  height: 44px;
+  margin-left: -12px;
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 50%;
+}
+.avatar {
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 50%;
+  color: var(--ink);
+  font-weight: 600;
+  line-height: 1;
+  background-size: cover;
+  background-position: center;
+}
+/* Someone's own picture keeps a thin ring in their color, drawn over the picture's edge. */
+.avatar.photo {
+  box-shadow: inset 0 0 0 2px var(--c);
+}
+/* A few people overlapping. The outer ring has the color of whatever they sit on. */
+.stack {
+  display: inline-flex;
+  flex-shrink: 0;
+}
+.stack .avatar {
+  box-shadow: 0 0 0 2px var(--stack-ring, var(--surface));
+}
+.stack .avatar.photo {
+  box-shadow:
+    inset 0 0 0 2px var(--c),
+    0 0 0 2px var(--stack-ring, var(--surface));
+}
+.stack .avatar + .avatar {
+  margin-left: -7px;
+}
+.block {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.block.tight {
+  gap: 4px;
+}
+.block-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-height: 28px;
+}
+.link {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 44px;
+  margin: -8px 0;
+  padding: 0 2px;
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--lime);
+}
+.link:disabled {
+  opacity: 0.4;
+}
+.card {
+  border-radius: 24px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+}
+.btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  height: 48px;
+  padding: 0 18px;
+  flex-shrink: 0;
+  border-radius: 24px;
+  background: var(--raised);
+  font-weight: 600;
+  white-space: nowrap;
+}
+.btn.primary {
+  background: var(--lime);
+  color: var(--ink);
+}
+.btn.outline {
+  background: none;
+  border: 1px solid var(--ring);
+}
+.btn.danger {
+  background: #e5484d;
+  color: #fff;
+}
+.btn.big {
+  width: 100%;
+  height: 56px;
+  border-radius: 28px;
+  font: 600 17px/1 var(--display);
+}
+.btn:disabled {
+  opacity: 0.6;
+}
+.pair {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+
+/* Rows inside a card */
+.list {
+  padding: 2px 16px;
+}
+.row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  min-height: 58px;
+  padding: 8px 0;
+}
+.list > .row + .row {
+  border-top: 1px solid var(--line);
+}
+.row.danger {
+  color: var(--danger);
+}
+.row-text {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.row-title {
+  font-weight: 500;
+}
+.row > .row-title {
+  flex: 1;
+  min-width: 0;
+}
+.empty {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 96px;
+  padding: 0 12px;
+  text-align: center;
+  font-size: 14px;
+  line-height: 20px;
+  color: var(--muted);
+}
+.empty.tall {
+  min-height: 220px;
+}
+
+/* How much of something is done, one colored piece per person. */
+.segbar {
+  display: flex;
+  gap: 3px;
+  height: 10px;
+}
+.segbar i {
+  flex: 1 1 0;
+  min-width: 6px;
+  border-radius: 5px;
+  transition: flex-grow 0.3s ease;
+}
+.legend {
+  display: flex;
+  gap: 14px;
+  height: 16px;
+  overflow: hidden;
+  font-size: 12px;
+  line-height: 16px;
+  color: var(--muted);
+}
+.legend span {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  white-space: nowrap;
+}
+.legend i,
+.dot {
+  width: 8px;
+  height: 8px;
+  flex-shrink: 0;
+  border-radius: 50%;
+}
+
+/* ───────── Home ───────── */
+.home-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+.home-head > div {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+.headline {
+  min-height: 68px;
+  font-size: 30px;
+  line-height: 34px;
+}
+.me-btn {
+  width: 44px;
+  height: 44px;
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 50%;
+}
+.me-btn .avatar {
+  font-family: var(--display);
+  font-weight: 700;
+}
+.week {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.week-top {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  font-size: 13px;
+  line-height: 18px;
+}
+.week-top b {
+  font-weight: 600;
+}
+.feature {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  width: 100%;
+  height: 130px;
+  padding: 16px;
+  border-radius: 28px;
+  background: var(--lime);
+  color: var(--ink);
+  --stack-ring: var(--lime);
+}
+.feature-top,
+.feature-bottom {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+}
+.feature-top {
+  align-items: center;
+  height: 28px;
+}
+.feature-bottom {
+  align-items: flex-end;
+}
+.feature-name {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  font: 600 20px/28px var(--display);
+}
+.feature .avatar.mine {
+  --c: var(--ink) !important;
+  background-color: var(--ink) !important;
+  color: var(--lime);
+}
+.count {
+  font: 700 40px/40px var(--display);
+  letter-spacing: -0.03em;
+  white-space: nowrap;
+}
+.count i {
+  font-weight: 500;
+  color: var(--ink-faint);
+}
+.feature-side {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  text-align: right;
+  font-size: 13px;
+  line-height: 18px;
+  color: var(--ink-soft);
+}
+.feature-side b {
+  font-weight: 600;
+}
+.grid2 {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+.mini {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  height: 96px;
+  padding: 14px 16px;
+}
+.mini-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font: 600 17px/22px var(--display);
+}
+.mini-top b {
+  flex-shrink: 0;
+  font: 500 13px/22px 'Inter', system-ui, sans-serif;
+}
+.mini-next {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+  font-size: 12px;
+  line-height: 16px;
+  color: var(--muted);
+}
+.starter {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 18px;
+}
+.starter p {
+  font-size: 14px;
+  line-height: 20px;
+  color: var(--muted);
+}
+.pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.task {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  height: 56px;
+  border-bottom: 1px solid var(--line);
+}
+.task:last-child {
+  border-bottom: 0;
+}
+.tick {
+  width: 44px;
+  height: 44px;
+  margin-left: -10px;
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.tick i,
+.ring {
+  width: 24px;
+  height: 24px;
+  flex-shrink: 0;
+  border-radius: 50%;
+  border: 2px solid var(--ring);
+}
+.task-main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  height: 100%;
+}
+.task-title {
+  font-size: 15px;
+  line-height: 20px;
+  font-weight: 500;
+}
+
+/* ───────── One list ───────── */
+.people-pill {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 44px;
+  padding: 0 8px 0 10px;
+  flex-shrink: 0;
+  border-radius: 22px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+}
+.summary {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.summary p {
+  font-size: 14px;
+  line-height: 30px;
+  color: var(--muted);
+}
+.summary p b {
+  font: 700 28px/30px var(--display);
+  letter-spacing: -0.02em;
+  color: var(--text);
+}
+.items {
+  display: flex;
+  flex-direction: column;
+}
+.items + .items {
+  margin-top: -4px;
+}
+.items-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  height: 26px;
+}
+.item {
+  display: flex;
+  align-items: center;
+  height: 54px;
+  border-bottom: 1px solid var(--line);
+}
+.item-main {
+  flex: 1;
+  min-width: 0;
+  height: 100%;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.item-text {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+.item-title {
+  font-size: 15px;
+  line-height: 20px;
+  font-weight: 500;
+}
+.item.done .item-title {
+  color: var(--muted);
+  font-weight: 400;
+  text-decoration: line-through;
+}
+.item-meta {
+  max-width: 42%;
+  flex-shrink: 0;
+  font-size: 12px;
+  line-height: 16px;
+  color: var(--muted);
+}
+/* When your reminder for an item rings, on its second line. */
+.remind {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  margin-right: 4px;
+  color: var(--lime);
+  vertical-align: top;
+}
+.item-edit {
+  width: 40px;
+  height: 44px;
+  margin-right: -10px;
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--ring);
+}
+
+/* ───────── People on a list ───────── */
+.invite {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 18px;
+  border-radius: 28px;
+  background: var(--lime);
+  color: var(--ink);
+}
+.invite h2 {
+  font-size: 20px;
+  line-height: 24px;
+}
+.invite p {
+  margin-top: 4px;
+  font-size: 14px;
+  line-height: 20px;
+  color: var(--ink-soft);
+}
+.code {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  height: 52px;
+  padding: 0 4px 0 16px;
+  border-radius: 16px;
+  background: var(--ink);
+  color: var(--lime);
+  font: 700 22px/1 var(--display);
+  letter-spacing: 0.14em;
+  user-select: text;
+}
+.code button {
+  width: 44px;
+  height: 44px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.invite .btn {
+  background: none;
+  border: 2px solid var(--ink);
+  font: 600 16px/1 var(--display);
+}
+.invite-foot {
+  display: flex;
+  justify-content: center;
+  height: 20px;
+}
+.invite-foot button {
+  font-size: 13px;
+  line-height: 20px;
+  text-decoration: underline;
+  color: var(--ink-soft);
+}
+.member {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  height: 56px;
+  border-bottom: 1px solid var(--line);
+}
+.member:last-child,
+.event:last-child {
+  border-bottom: 0;
+}
+.member-name {
+  flex: 1;
+  min-width: 0;
+  font-weight: 500;
+}
+.member-x {
+  width: 40px;
+  height: 44px;
+  margin-right: -10px;
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--ring);
+}
+.event {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 50px;
+  padding: 6px 0;
+}
+.event .dot {
+  width: 10px;
+  height: 10px;
+  margin: 0 12px;
+}
+.event-text {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  font-size: 14px;
+  line-height: 20px;
+}
+.event-text b {
+  font-weight: 600;
+}
+
+/* ───────── All lists, You ───────── */
+.listrow {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  width: 100%;
+  height: 78px;
+  padding: 0 16px;
+}
+.tile {
+  width: 46px;
+  height: 46px;
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 16px;
+  background: var(--raised);
+  color: var(--lime);
+}
+.listrow-name {
+  font: 600 17px/22px var(--display);
+}
+.stackcol {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.profile {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 16px;
+}
+.account {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+}
+.version {
+  text-align: center;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+/* ───────── Login ───────── */
+.login {
+  position: relative;
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  padding: 24px 24px calc(28px + var(--sab));
+}
+.login-main {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 14px;
+  text-align: center;
+}
+.login-main h1 {
+  margin-top: 10px;
+  font-size: 32px;
+  line-height: 36px;
+}
+.login-main p {
+  color: var(--muted);
+}
+.login-error {
+  min-height: 54px;
+  margin-top: 12px;
+  text-align: center;
+  font-size: 13px;
+  color: var(--danger);
+}
+
+/* ───────── Overlays: bottom sheet, dialogs, toast ───────── */
+.overlay {
+  position: absolute;
+  inset: 0;
+  z-index: 10;
+  visibility: hidden;
+  transition: visibility 0s 0.28s;
+}
+.overlay.center {
+  z-index: 20;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+}
+.overlay.open {
+  visibility: visible;
+  transition-delay: 0s;
+}
+.backdrop {
+  position: absolute;
+  inset: 0;
+  background: rgba(5, 6, 8, 0.72);
+  opacity: 0;
+  transition: opacity 0.28s ease;
+}
+.overlay.open .backdrop {
+  opacity: 1;
+}
+.sheet {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: min(96%, 830px);
+  display: flex;
+  flex-direction: column;
+  border-radius: 32px 32px 0 0;
+  border: 1px solid var(--line);
+  border-bottom: 0;
+  background: #15171b;
+  transform: translateY(104%);
+  transition: transform 0.28s cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+.overlay.open .sheet {
+  transform: none;
+}
+.grabber {
+  width: 40px;
+  height: 5px;
+  margin: 10px auto 0;
+  flex-shrink: 0;
+  border-radius: 999px;
+  background: var(--line);
+}
+.sheet-head {
+  display: grid;
+  grid-template-columns: 44px minmax(0, 1fr) 44px;
+  align-items: center;
+  flex-shrink: 0;
+  padding: 6px 12px 4px;
+}
+.sheet-head h2 {
+  text-align: center;
+  font-size: 17px;
+  line-height: 24px;
+}
+.sheet-btn {
+  width: 44px;
+  height: 44px;
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 50%;
+}
+.sheet-btn.danger {
+  color: var(--danger);
+}
+.sheet-body {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: none;
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+  padding: 8px 20px 16px;
+}
+.sheet-body::-webkit-scrollbar {
+  display: none;
+}
+.sheet-body > * {
+  flex-shrink: 0;
+}
+.group {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  transition: opacity 0.2s ease;
+}
+.group.off {
+  opacity: 0.35;
+}
+.what {
+  width: 100%;
+  height: 48px;
+  padding: 0;
+  border: 0;
+  border-bottom: 2px solid var(--lime);
+  border-radius: 0;
+  background: none;
+  font: 600 24px/1.2 var(--display);
+  letter-spacing: -0.02em;
+}
+.note {
+  width: 100%;
+  height: 44px;
+  margin-top: -4px;
+  padding: 0;
+  border: 0;
+  background: none;
+}
+/* One row that scrolls sideways, so more lists or people never make the sheet taller. */
+.chips {
+  display: flex;
+  gap: 6px;
+  height: 44px;
+  margin: 0 -20px;
+  padding: 0 20px;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+.chips::-webkit-scrollbar {
+  display: none;
+}
+.chip {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 44px;
+  padding: 0 14px;
+  flex-shrink: 0;
+  border-radius: 22px;
+  background: var(--raised);
+  box-shadow: inset 0 0 0 1px var(--line);
+  font-size: 14px;
+  white-space: nowrap;
+}
+.chip.person {
+  padding-left: 8px;
+}
+.chip.on {
+  background: var(--lime);
+  box-shadow: none;
+  color: var(--ink);
+  font-weight: 600;
+}
+.chip.person.on {
+  background: var(--raised);
+  box-shadow: inset 0 0 0 2px var(--c, var(--lime));
+  color: var(--text);
+}
+/* The reminder choices sit on two fixed rows instead, so the time chip is never off-screen. */
+.chips.rows {
+  flex-wrap: wrap;
+  height: 94px;
+  overflow: hidden;
+}
+/* "Remind me in … min": the number is typed straight into the chip. */
+.chip.field {
+  gap: 4px;
+  padding-left: 6px;
+}
+.chip.field input {
+  width: 44px;
+  height: 100%;
+  padding: 0;
+  border: 0;
+  background: none;
+  text-align: right;
+  font-weight: 600;
+}
+.hint {
+  min-height: 16px;
+}
+/* The date chips are real date fields: tapping anywhere on one opens the phone's own picker. */
+.chip input[type='date'],
+.chip input[type='datetime-local'] {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  border: 0;
+  opacity: 0;
+}
+.chip input[type='date']::-webkit-calendar-picker-indicator,
+.chip input[type='datetime-local']::-webkit-calendar-picker-indicator {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  padding: 0;
+}
+.tabs {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 4px;
+  padding: 4px;
+  border-radius: 22px;
+  background: var(--raised);
+}
+.tabs button {
+  height: 36px;
+  border-radius: 18px;
+  text-align: center;
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--muted);
+}
+.tabs button.on {
+  background: var(--lime);
+  color: var(--ink);
+  font-weight: 600;
+}
+.sheet-foot {
+  flex-shrink: 0;
+  padding: 10px 20px calc(16px + var(--sab));
+}
+.btn.dim {
+  opacity: 0.45;
+}
+app-root.keyboard .sheet {
+  height: 100%;
+  border-radius: 0;
+}
+app-root.keyboard .sheet-foot {
+  padding-bottom: 10px;
+}
+.modal {
+  position: relative;
+  width: 100%;
+  max-width: 340px;
+  padding: 22px 20px 18px;
+  border-radius: 28px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  opacity: 0;
+  transform: scale(0.96);
+  transition:
+    opacity 0.2s ease,
+    transform 0.2s ease;
+}
+.overlay.open .modal {
+  opacity: 1;
+  transform: none;
+}
+.modal h2 {
+  font-size: 19px;
+  line-height: 24px;
+}
+.modal p {
+  margin-top: 8px;
+  font-size: 14px;
+  line-height: 20px;
+  color: var(--muted);
+}
+.modal-field {
+  width: 100%;
+  height: 52px;
+  margin-top: 16px;
+  padding: 0 16px;
+  border-radius: 16px;
+  background: var(--bg);
+  border: 1px solid var(--line);
+  transition: border-color 0.2s ease;
+}
+.modal-field:focus {
+  border-color: var(--lime);
+}
+.modal-field.code-field {
+  font: 700 20px/1 var(--display);
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+}
+.modal-field.code-field::placeholder {
+  font-weight: 500;
+  opacity: 0.5;
+}
+.modal .modal-error {
+  min-height: 40px;
+  margin-top: 8px;
+  font-size: 13px;
+  line-height: 20px;
+  color: var(--danger);
+}
+.modal-actions {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+  margin-top: 18px;
+}
+.modal-error + .modal-actions {
+  margin-top: 4px;
+}
+/* With the keyboard up there is only half a screen: the dialog moves to the top of it. */
+app-root.keyboard .overlay.center {
+  align-items: flex-start;
+}
+.toast {
+  position: absolute;
+  left: 18px;
+  right: 18px;
+  top: calc(12px + var(--sat));
+  z-index: 30;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 14px 16px;
+  border-radius: 18px;
+  background: var(--text);
+  color: var(--bg);
+  font-size: 14px;
+  font-weight: 600;
+  box-shadow: 0 16px 30px -12px rgba(0, 0, 0, 0.6);
+  pointer-events: none;
+  opacity: 0;
+  transform: translateY(-8px);
+  transition:
+    opacity 0.2s ease,
+    transform 0.2s ease;
+}
+.toast.show {
+  opacity: 1;
+  transform: none;
+}
+
+/* ───────── Things added with notifications, prices, sections, pictures and turns ───────── */
+:root {
+  --urgent: #ff9f5a;
+}
+.pagebar-side {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+/* The megaphone next to the people on a list. */
+.iconbtn {
+  width: 44px;
+  height: 44px;
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 50%;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  color: var(--lime);
+}
+/* What the open and the ticked things cost; only there once something has a price. */
+.summary p.totals {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  font-size: 12px;
+  line-height: 16px;
+}
+.summary p.totals b {
+  margin-left: 4px;
+  font-family: inherit;
+  font-size: 13px;
+  line-height: 16px;
+  font-weight: 600;
+  letter-spacing: 0;
+  color: var(--text);
+}
+/* Things this list gets often, one tap to put them back. One row that scrolls sideways. */
+.usual {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: -6px;
+  view-transition-name: usual;
+}
+.usual-row {
+  display: flex;
+  gap: 6px;
+  height: 36px;
+  margin: 0 -20px;
+  padding: 0 20px;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+.usual-row::-webkit-scrollbar {
+  display: none;
+}
+.chip.small {
+  height: 36px;
+  padding: 0 12px 0 10px;
+  border-radius: 18px;
+  background: var(--surface);
+  font-size: 13px;
+  color: var(--muted);
+}
+.chip.small .icon {
+  color: var(--lime);
+}
+.chip:disabled {
+  opacity: 0.45;
+}
+/* A shop section's name over its rows. */
+.sec {
+  height: 32px;
+  padding-top: 14px;
+  font-family: inherit;
+  font-size: 13px;
+  line-height: 18px;
+  font-weight: 600;
+  letter-spacing: 0;
+  color: var(--lime);
+}
+.item {
+  position: relative;
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-touch-callout: none;
+}
+/* A row that was pressed and held follows the finger; the line shows where it will land. */
+.item.dragging {
+  z-index: 5;
+  border-bottom-color: transparent;
+  border-radius: 14px;
+  background: var(--raised);
+  box-shadow:
+    0 0 0 8px var(--raised),
+    0 18px 30px -10px rgba(0, 0, 0, 0.7);
+}
+.dropline {
+  position: fixed;
+  left: 20px;
+  right: 20px;
+  z-index: 6;
+  height: 3px;
+  margin-top: -2px;
+  border-radius: 2px;
+  background: var(--lime);
+  pointer-events: none;
+  opacity: 0;
+}
+.dropline.show {
+  opacity: 1;
+}
+.flag {
+  display: inline-flex;
+  margin-right: 4px;
+  vertical-align: -2px;
+  color: var(--urgent);
+}
+/* The picture of the exact thing: tap to see it large. */
+.thumb {
+  width: 44px;
+  height: 44px;
+  margin-left: 6px;
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.thumb img {
+  width: 36px;
+  height: 36px;
+  border-radius: 9px;
+  object-fit: cover;
+  background: var(--raised);
+}
+/* Who does it. Nobody yet: a dashed circle that one tap turns into you. */
+.who {
+  width: 36px;
+  height: 44px;
+  margin-left: 4px;
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.claim {
+  width: 24px;
+  height: 24px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 50%;
+  border: 1.5px dashed var(--ring);
+  color: var(--ring);
+}
+.photo-view {
+  z-index: 25;
+  padding: 16px;
+}
+.photo-view .backdrop {
+  width: 100%;
+  height: 100%;
+  background: rgba(5, 6, 8, 0.9);
+}
+.photo-view img {
+  position: relative;
+  max-width: 100%;
+  max-height: 100%;
+  border-radius: 20px;
+  opacity: 0;
+  transform: scale(0.96);
+  transition:
+    opacity 0.2s ease,
+    transform 0.2s ease;
+}
+.photo-view.open img {
+  opacity: 1;
+  transform: none;
+}
+
+/* In the sheet. Every new row has a fixed height, like the ones above it. */
+.check {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  height: 36px;
+  font-size: 13px;
+  color: var(--muted);
+  text-align: left;
+  transition: opacity 0.2s ease;
+}
+.check.off {
+  opacity: 0.35;
+}
+.check .box {
+  width: 22px;
+  height: 22px;
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 7px;
+  box-shadow: inset 0 0 0 1.5px var(--ring);
+  color: transparent;
+}
+.check.on {
+  color: var(--text);
+}
+.check.on .box {
+  background: var(--lime);
+  box-shadow: none;
+  color: var(--ink);
+}
+.amount {
+  display: flex;
+  gap: 8px;
+  height: 44px;
+}
+.stepper {
+  display: grid;
+  grid-template-columns: 44px 36px 44px;
+  align-items: center;
+  flex-shrink: 0;
+  border-radius: 22px;
+  background: var(--raised);
+  box-shadow: inset 0 0 0 1px var(--line);
+}
+.stepper button {
+  height: 44px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.stepper button:disabled {
+  opacity: 0.3;
+}
+.stepper output {
+  text-align: center;
+  font: 700 17px/44px var(--display);
+}
+.price {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 14px;
+  border-radius: 22px;
+  background: var(--raised);
+  box-shadow: inset 0 0 0 1px var(--line);
+  color: var(--muted);
+}
+.price:focus-within {
+  box-shadow: inset 0 0 0 1.5px var(--lime);
+}
+.price input {
+  flex: 1;
+  min-width: 0;
+  height: 100%;
+  padding: 0;
+  border: 0;
+  background: none;
+  font-weight: 600;
+}
+.extras {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 44px;
+}
+.preview {
+  position: relative;
+  width: 44px;
+  height: 44px;
+  margin-left: auto;
+  flex-shrink: 0;
+  border-radius: 12px;
+  box-shadow: inset 0 0 0 1px var(--line);
+}
+.preview.none {
+  opacity: 0.4;
+}
+.preview img {
+  width: 100%;
+  height: 100%;
+  border-radius: 12px;
+  object-fit: cover;
+}
+.preview span {
+  position: absolute;
+  top: -5px;
+  right: -5px;
+  width: 20px;
+  height: 20px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 50%;
+  background: var(--text);
+  color: var(--bg);
+}
+/* "Add several": a tall field, one thing per line. */
+.modal-field.modal-area {
+  height: 148px;
+  padding-top: 12px;
+  padding-bottom: 12px;
+  resize: none;
+  line-height: 22px;
+}
+.modal-field[hidden] {
+  display: none;
+}
+
+/* On the people screen. */
+.month-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  height: 26px;
+}
+.month-head span {
+  display: flex;
+  margin-right: -10px;
+}
+.month-btn {
+  width: 40px;
+  height: 44px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--muted);
+}
+.month-btn:disabled {
+  opacity: 0.3;
+}
+.share-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  height: 44px;
+}
+.share-name {
+  width: 76px;
+  flex-shrink: 0;
+  font-size: 14px;
+}
+.share-bar {
+  flex: 1;
+  height: 8px;
+  border-radius: 4px;
+  background: var(--line);
+  overflow: hidden;
+}
+.share-bar i {
+  display: block;
+  height: 100%;
+  min-width: 0;
+  border-radius: 4px;
+  transition: width 0.24s cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+.share-row b {
+  width: 28px;
+  flex-shrink: 0;
+  text-align: right;
+  font: 700 15px/20px var(--display);
+}
+.share-row + .muted-xs,
+.block > div + .muted-xs {
+  margin-top: 6px;
+}
+.switch {
+  width: 44px;
+  height: 26px;
+  margin-left: auto;
+  flex-shrink: 0;
+  padding: 3px;
+  border-radius: 13px;
+  background: var(--line);
+  transition: background-color 0.2s ease;
+}
+.switch i {
+  display: block;
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  background: var(--muted);
+  transition:
+    transform 0.2s ease,
+    background-color 0.2s ease;
+}
+.switch.on {
+  background: var(--lime);
+}
+.switch.on i {
+  background: var(--ink);
+  transform: translateX(18px);
+}
+
+/* On the "You" screen. */
+.setting-head {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.tabs.two {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+/* ───────── Motion ───────── */
+@keyframes fade-in {
+  from {
+    opacity: 0;
+  }
+}
+.fade-in {
+  animation: fade-in 0.22s ease both;
+}
+
+/*
+ * Changing screens: the screen area cross-fades (with a small slide in the direction of travel)
+ * while the bars stay where they are. Ticking, adding and removing: every row has its own name,
+ * so rows glide to their new place instead of jumping. See UiState.transition.
+ */
+.scroll {
+  view-transition-name: screen;
+}
+.nav {
+  view-transition-name: nav;
+}
+.addbar {
+  view-transition-name: addbar;
+}
+.toast {
+  view-transition-name: toast;
+}
+/* Taps are never swallowed while a transition runs. */
+::view-transition {
+  pointer-events: none;
+}
+::view-transition-group(*) {
+  animation-duration: 0.24s;
+  animation-timing-function: cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+::view-transition-old(root),
+::view-transition-new(root),
+::view-transition-old(toast),
+::view-transition-new(toast) {
+  animation: none;
+}
+html[data-vt='forward']::view-transition-old(screen),
+html[data-vt='back']::view-transition-old(screen) {
+  animation: vt-out 0.12s ease both;
+}
+html[data-vt='forward']::view-transition-new(screen),
+html[data-vt='back']::view-transition-new(screen) {
+  animation: vt-in 0.24s cubic-bezier(0.2, 0.8, 0.2, 1) both;
+}
+@keyframes vt-out {
+  to {
+    opacity: 0;
+    transform: translateX(calc(var(--vt-shift, 0px) * -0.5));
+  }
+}
+@keyframes vt-in {
+  from {
+    opacity: 0;
+    transform: translateX(var(--vt-shift, 0px));
+  }
+}
+html[data-vt='forward'] {
+  --vt-shift: 18px;
+}
+html[data-vt='back'] {
+  --vt-shift: -18px;
+}
+/* Browsers without view transitions still get a soft fade when a screen appears. */
+.no-vt .screen {
+  animation: fade-in 0.2s ease both;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    transition-duration: 0.01ms !important;
+    animation-duration: 0.01ms !important;
+  }
+}

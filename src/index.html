@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Reminder</title>
+    <base href="/" />
+    <script>
+      // Google sign-in on phones only works reliably from the firebaseapp.com address of the site,
+      // so the web.app twin sends people there.
+      if (location.hostname.endsWith('.web.app')) {
+        location.replace(location.href.replace('.web.app', '.firebaseapp.com'));
+      }
+    </script>
+    <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover, user-scalable=no" />
+    <meta name="theme-color" content="#0F1012" />
+    <meta name="color-scheme" content="dark" />
+    <!-- Lets the site be added to a phone's home screen and open full-screen like an app. -->
+    <link rel="manifest" href="manifest.webmanifest" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-title" content="Reminder" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+    <link rel="apple-touch-icon" href="icons/apple-touch-icon.png" />
+    <link rel="icon" type="image/png" href="icon.png" />
+    <link rel="preload" href="fonts/inter-latin-wght-normal.woff2" as="font" type="font/woff2" crossorigin />
+    <link rel="preload" href="fonts/space-grotesk-latin-wght-normal.woff2" as="font" type="font/woff2" crossorigin />
+    <style>
+      html,
+      body {
+        background: #0f1012;
+      }
+    </style>
+  </head>
+  <body>
+    <!-- The same logo screen the app shows while it checks who is signed in, so start-up has no flash. -->
+    <app-root><div class="boot"><img src="icon.png" width="96" height="96" alt="" /></div></app-root>
+    <noscript>Reminder needs JavaScript to run.</noscript>
+  </body>
+</html>

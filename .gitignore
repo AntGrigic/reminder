@@ -1,0 +1,66 @@
+# See https://docs.github.com/get-started/getting-started-with-git/ignoring-files for more about ignoring files.
+
+# Compiled output
+/dist
+/tmp
+/out-tsc
+/bazel-out
+
+# Node
+/node_modules
+npm-debug.log
+yarn-error.log
+
+# IDEs and editors
+.idea/
+.project
+.classpath
+.c9/
+*.launch
+.settings/
+*.sublime-workspace
+
+# Visual Studio Code
+.vscode/*
+!.vscode/settings.json
+!.vscode/tasks.json
+!.vscode/launch.json
+!.vscode/extensions.json
+!.vscode/mcp.json
+.history/*
+
+# Miscellaneous
+/.angular/cache
+.sass-cache/
+/connect.lock
+/coverage
+/libpeerconnection.log
+testem.log
+/typings
+__screenshots__/
+
+# System files
+.DS_Store
+Thumbs.db
+
+# The APK signing key and its password. Never commit these: they live in GitHub secrets.
+/signing/
+*.keystore
+*.jks
+
+# The Firebase config of your own project. Not a password (it is inside every APK), but it is
+# kept out of the repository so a public repo carries nothing of the project; the build gets
+# it from the GOOGLE_SERVICES_JSON secret instead.
+/android/app/google-services.json
+
+# Keys that are real secrets: the Firebase service-account key (the worker's SERVICE_ACCOUNT and
+# GitHub's FIREBASE_SERVICE_ACCOUNT), and local settings of the Cloudflare tools.
+*firebase-adminsdk*.json
+service-account*.json
+.env
+.env.*
+.dev.vars
+.wrangler/
+
+# Firebase CLI cache
+.firebase/

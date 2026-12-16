@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Same dark background as the app, so there is no white flash while it starts. -->
+    <color name="app_background">#0F1012</color>
+    <!-- The tint of the small icon in notifications. -->
+    <color name="notification">#D6F24A</color>
+</resources>

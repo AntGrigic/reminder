@@ -1,6 +1,9 @@
 import { MAX_ITEM_PHOTO, MAX_PHOTO } from './data/backend';
 import { t } from './i18n';
 
+/** The largest picture file that can be chosen. It is shrunk before it is saved, whatever its size. */
+const MAX_FILE = 10 * 1024 * 1024;
+
 /** Pictures are stored this many pixels wide and high: plenty for the largest circle the app draws. */
 const SIZE = 128;
 
@@ -46,6 +49,7 @@ function shrink(image: HTMLImageElement, sx: number, sy: number, sw: number, sh:
 
 function load(file: Blob): Promise<HTMLImageElement> {
   return new Promise((resolve, reject) => {
+    if (file.size > MAX_FILE) return reject(new Error(t('That picture is larger than 10 MB. Choose a smaller one.')));
     const url = URL.createObjectURL(file);
     const image = new Image();
     image.onload = () => {

@@ -112,12 +112,12 @@ const LATEST = 8;
           <app-icon name="pencil" [size]="22" />
           <span class="row-title">{{ t('Rename list') }}</span>
         </button>
-        <button type="button" class="row danger" (click)="deleteList()">
+        <button type="button" class="row danger" (click)="removeList()">
           <app-icon name="trash" [size]="22" />
           <span class="row-title">{{ t('Delete list') }}</span>
         </button>
       } @else {
-        <button type="button" class="row danger" (click)="leave()">
+        <button type="button" class="row danger" (click)="removeList()">
           <app-icon name="logout" [size]="22" />
           <span class="row-title">{{ t('Leave list') }}</span>
         </button>
@@ -244,35 +244,10 @@ export class People {
     });
   }
 
-  protected deleteList(): void {
+  /** Delete (your own list) or leave (someone else's), after an "are you sure?". */
+  protected removeList(): void {
     const list = this.list();
-    if (!list) return;
-    this.ui.confirm.set({
-      title: t('Delete "{list}"?', { list: list.name }),
-      text: t('The list and everything on it is removed for everyone. This cannot be undone.'),
-      action: t('Delete'),
-      run: () => {
-        this.ui.closeList();
-        this.store.deleteList(list.id);
-        this.ui.showToast(t('List deleted'));
-      },
-    });
-  }
-
-  protected leave(): void {
-    const list = this.list();
-    const uid = this.store.user()?.uid;
-    if (!list || !uid) return;
-    this.ui.confirm.set({
-      title: t('Leave "{list}"?', { list: list.name }),
-      text: t('It disappears from your lists. The others keep it.'),
-      action: t('Leave'),
-      run: () => {
-        this.ui.closeList();
-        this.store.removeMember(list.id, uid);
-        this.ui.showToast(t('You left the list'));
-      },
-    });
+    if (list) this.ui.removeList(list);
   }
 }
 

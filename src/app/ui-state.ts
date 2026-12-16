@@ -1,7 +1,7 @@
 import { ApplicationRef, Injectable, inject, signal } from '@angular/core';
 import { showCode } from './format';
 import { t } from './i18n';
-import type { Item } from './models';
+import type { Item, TodoList } from './models';
 import { Store } from './store';
 
 export type Screen = 'home' | 'lists' | 'activity' | 'me' | 'list' | 'people';
@@ -125,6 +125,29 @@ export class UiState {
   /** Leaves the list screens, back to the tab they were opened from. */
   closeList(): void {
     this.go(this.listFrom);
+  }
+
+  /**
+   * Asks "are you sure?" and then removes a list: for everyone when it is yours, or only from
+   * your own lists when it is someone else's (only the person who made a list can delete it).
+   */
+  removeList(list: TodoList): void {
+    const uid = this.store.user()?.uid;
+    if (!uid) return;
+    const mine = list.ownerId === uid;
+    this.confirm.set({
+      title: mine ? t('Delete "{list}"?', { list: list.name }) : t('Leave "{list}"?', { list: list.name }),
+      text: mine
+        ? t('The list and everything on it is removed for everyone. This cannot be undone.')
+        : t('It disappears from your lists. The others keep it.'),
+      action: mine ? t('Delete') : t('Leave'),
+      run: () => {
+        // When the list itself (or its people screen) is open, go back to where it was opened from.
+        if (this.listId() === list.id && (this.screen() === 'list' || this.screen() === 'people')) this.closeList();
+        this.transition(() => (mine ? this.store.deleteList(list.id) : this.store.removeMember(list.id, uid)));
+        this.showToast(mine ? t('List deleted') : t('You left the list'));
+      },
+    });
   }
 
   rememberList(id: string): void {

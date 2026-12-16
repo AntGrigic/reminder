@@ -245,4 +245,7 @@ export const HR: Record<string, string> = {
   "Your name": "Tvoje ime",
   "This is how others see you on your lists. Leave it empty to use the name of your Google account.": "Tako te drugi vide na tvojim popisima. Ostavi prazno za ime s Google računa.",
   "Name saved": "Ime spremljeno",
+  "Delete {name}": "Obriši: {name}",
+  "Leave {name}": "Napusti: {name}",
+  "That picture is larger than 10 MB. Choose a smaller one.": "Slika je veća od 10 MB. Odaberi manju.",
 };

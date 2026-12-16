@@ -182,6 +182,13 @@ const HOLD = 380;
           }
         </section>
       }
+
+      <!-- Your own list can be deleted (for everyone); someone else's can be left. Both ask first. -->
+      <div class="list-foot" [style.view-transition-name]="'list-foot'">
+        <button type="button" class="link danger" (click)="ui.removeList(list()!)">
+          <app-icon [name]="owner() ? 'trash' : 'logout'" [size]="16" />{{ owner() ? t('Delete list') : t('Leave list') }}
+        </button>
+      </div>
     } @else {
       <section class="items">
         <div class="items-head"><h2 class="label">{{ words().open }}</h2></div>
@@ -207,6 +214,7 @@ export class ListScreen {
     const list = this.list();
     return list ? this.store.membersOf(list).slice(0, 4) : [];
   });
+  protected readonly owner = computed(() => !!this.list() && this.list()!.ownerId === this.store.user()?.uid);
   private readonly memberCount = computed(() => this.list()?.members.filter((m) => m.active).length ?? 0);
   /** True when there is someone else on the list (so "who does it" means something). */
   protected readonly shared = computed(() => this.memberCount() > 1);

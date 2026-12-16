@@ -1,5 +1,5 @@
 import { Injectable, computed, signal } from '@angular/core';
-import { MAX_USUAL, type Backend, type Raw } from './data/backend';
+import { MAX_NAME, MAX_USUAL, type Backend, type Raw } from './data/backend';
 import { createBackend } from './data/create-backend';
 import { keepWatching, settled, type Watch } from './data/retry';
 import { cleanCode, firstName, initial, monthKey, newCode, newId, parseDate, periodStart, todayStr, weekStart, CODE_LENGTH } from './format';
@@ -92,6 +92,10 @@ export class Store {
   readonly lists = signal<TodoList[] | null>(null);
   private readonly itemMap = signal<ReadonlyMap<string, Item[]>>(new Map());
   readonly today = signal(todayStr());
+  /** The name you chose under You, or '' to go by your Google account's name. */
+  readonly nickname = signal('');
+  /** The name others see for you. */
+  readonly myName = computed(() => this.nickname() || this.user()?.name || '');
 
   /** Called when you add or tick something, and when you press "notify everybody" (see push.ts). */
   onChange: (listId: string, kind: 'added' | 'done', text: string) => void = () => {};
@@ -124,7 +128,8 @@ export class Store {
     if (me) {
       // Until your own settings have arrived, the picture your lists already carry is shown.
       const photo = this.profileLoaded() ? this.photo() : (photos.get(me.uid) ?? '');
-      map.set(me.uid, { uid: me.uid, name: me.name, short: t('You'), initial: initial(me.name), color: MY_COLOR, photo, me: true });
+      const name = this.myName();
+      map.set(me.uid, { uid: me.uid, name, short: t('You'), initial: initial(name), color: MY_COLOR, photo, me: true });
     }
     [...seen.values()]
       .filter((m) => m.uid !== me?.uid)
@@ -311,7 +316,7 @@ export class Store {
       ownerId: user.uid,
       inviteCode: newCode(),
       createdAt: now,
-      members: [{ uid: user.uid, name: user.name, photo: this.photo(), joinedAt: now, active: true, muted: false }],
+      members: [{ uid: user.uid, name: this.myName(), photo: this.photo(), joinedAt: now, active: true, muted: false }],
       usual: [],
       nudges: {},
       stats: {},
@@ -403,7 +408,7 @@ export class Store {
     const already = (this.lists() ?? []).find((l) => l.inviteCode === code);
     if (already) return { listId: already.id };
     try {
-      return { listId: await this.backend.join(code, user, this.photo()) };
+      return { listId: await this.backend.join(code, { ...user, name: this.myName() }, this.photo()) };
     } catch (e) {
       return { error: t(message(e)) };
     }
@@ -542,6 +547,20 @@ export class Store {
     this.syncMe();
   }
 
+  /**
+   * Changes the name others see for you, on all your lists. Empty (or the same as your Google
+   * account's name) goes back to following the Google account.
+   */
+  setName(name: string): void {
+    const user = this.user();
+    if (!user || !this.backend) return;
+    const clean = name.trim().replace(/\s+/g, ' ').slice(0, MAX_NAME);
+    const chosen = clean === user.name ? '' : clean;
+    this.nickname.set(chosen);
+    this.backend.setProfile(user.uid, { name: chosen });
+    this.syncMe();
+  }
+
   /** Saves something into your own settings (language, where notifications go). */
   saveProfile(patch: Raw): void {
     const uid = this.user()?.uid;
@@ -640,6 +659,7 @@ export class Store {
     this.lists.set(null);
     this.itemMap.set(new Map());
     this.photo.set('');
+    this.nickname.set('');
     this.profileLoaded.set(false);
     this.auth.set(user ? 'in' : 'out');
     const backend = this.backend;
@@ -675,6 +695,7 @@ export class Store {
             if (!current()) return;
             profile?.ok();
             this.photo.set(found.photo);
+            this.nickname.set(found.name);
             this.profileLoaded.set(true);
             this.syncMe();
           },
@@ -757,7 +778,8 @@ export class Store {
       const mine = list.members.find((m) => m.uid === user.uid);
       if (!mine) continue;
       const patch: Record<string, string> = {};
-      if (mine.name !== user.name) patch['name'] = user.name;
+      // Not before your own settings have loaded: until then the name and picture you chose are not known.
+      if (this.profileLoaded() && mine.name !== this.myName()) patch['name'] = this.myName();
       if (this.profileLoaded() && mine.photo !== this.photo()) patch['photo'] = this.photo();
       const change = JSON.stringify(patch);
       if (change === '{}') {

@@ -959,6 +959,17 @@ app-root.keyboard .addbar {
   align-items: center;
   gap: 14px;
 }
+/* The pencil that changes your name. */
+.account-edit {
+  width: 44px;
+  height: 44px;
+  margin: 0 -10px 0 auto;
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--muted);
+}
 .version {
   text-align: center;
   font-size: 12px;

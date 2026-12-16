@@ -13,7 +13,7 @@ import type { AppUser, Item, Member, Repeat, TodoList, Usual } from '../models';
  *   lists/{listId}/items/{id}   text, note, assignee, due, repeat, done, doneBy, doneAt, addedBy, createdAt,
  *                               reminders { uid: time }, qty, price, section, photo, order, urgent, rotate
  *   invites/{code}              listId, createdBy, createdAt           turns an invite code into a list
- *   users/{uid}                 photo, lang, tokens { install: token } your picture, language, and where to
+ *   users/{uid}                 photo, name, lang, tokens { install: token } your picture, the name you chose, your language, and where to
  *                                                                      send this person's notifications
  */
 export interface Backend {
@@ -56,10 +56,16 @@ export interface Backend {
 export interface Profile {
   /** A small data: URL, or '' for none. */
   photo: string;
+  /** The name this person chose for themselves, or '' to go by their Google account's name. */
+  name: string;
 }
 
+/** Longest name a person can give themselves. */
+export const MAX_NAME = 30;
+
 export function toProfile(raw: Raw | null | undefined): Profile {
-  return { photo: picture(raw?.['photo']) };
+  const name = raw?.['name'];
+  return { photo: picture(raw?.['photo']), name: typeof name === 'string' ? name.trim().slice(0, MAX_NAME) : '' };
 }
 
 /** Only small embedded pictures are accepted, never an address to load from somewhere else. */

@@ -241,4 +241,8 @@ export const HR: Record<string, string> = {
   "Done": "Riješeno",
   "done": "riješeno",
   "Add something to do": "Dodaj što treba obaviti",
+  "Change your name": "Promijeni svoje ime",
+  "Your name": "Tvoje ime",
+  "This is how others see you on your lists. Leave it empty to use the name of your Google account.": "Tako te drugi vide na tvojim popisima. Ostavi prazno za ime s Google računa.",
+  "Name saved": "Ime spremljeno",
 };

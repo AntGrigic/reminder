@@ -19,9 +19,10 @@ import { Icon } from '../ui/icon';
       <div class="account">
         <app-avatar [person]="me()" [size]="56" />
         <span class="row-text">
-          <span class="row-title clip">{{ store.user()?.name }}</span>
+          <span class="row-title clip">{{ store.myName() }}</span>
           <span class="muted-xs clip">{{ store.user()?.email }}</span>
         </span>
+        <button type="button" class="account-edit" [attr.aria-label]="t('Change your name')" (click)="rename()"><app-icon name="pencil" [size]="18" /></button>
       </div>
       <!-- Both buttons are always there (Remove just dims), so choosing a picture moves nothing. -->
       <div class="pair">
@@ -99,6 +100,24 @@ export class Me {
     } finally {
       this.busy.set(false);
     }
+  }
+
+  protected rename(): void {
+    const user = this.store.user();
+    if (!user) return;
+    this.ui.ask({
+      title: t('Your name'),
+      text: t('This is how others see you on your lists. Leave it empty to use the name of your Google account.'),
+      placeholder: user.name,
+      action: t('Save'),
+      value: this.store.myName(),
+      maxlength: 30,
+      run: (name) => {
+        this.store.setName(name);
+        this.ui.showToast(t('Name saved'));
+        return undefined;
+      },
+    });
   }
 
   protected removePhoto(): void {

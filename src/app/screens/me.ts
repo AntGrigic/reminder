@@ -52,6 +52,11 @@ import { Icon } from '../ui/icon';
           </span>
         </button>
       }
+      <button type="button" class="row" (click)="ui.go('friends')">
+        <app-icon name="users" [size]="22" />
+        <span class="row-text"><span class="row-title">{{ t('Friends') }}</span><span class="muted-xs">{{ t('People you invite to lists with one tap') }}</span></span>
+        <app-icon name="chev" [size]="16" [stroke]="2" class="faint" />
+      </button>
       <button type="button" class="row" (click)="ui.joinList()">
         <app-icon name="enter" [size]="22" />
         <span class="row-text"><span class="row-title">{{ t('Join a list') }}</span><span class="muted-xs">{{ t('With an invite code someone sent you') }}</span></span>

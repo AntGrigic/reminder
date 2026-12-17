@@ -56,6 +56,7 @@ export class Push {
   constructor() {
     this.store.onChange = (listId, kind, text) => this.collect(listId, kind, text);
     this.store.onNudge = (listId) => void this.send({ type: 'nudge', listId });
+    this.store.onInvite = (listId, to) => void this.send({ type: 'invite', listId, to });
 
     // The language notifications are written in follows the app's.
     effect(() => {
@@ -86,11 +87,15 @@ export class Push {
     void FirebaseMessaging.addListener('notificationReceived', (event) => {
       const text = event.notification.body;
       // "Check the list" is announced by the app itself (see app.ts), from the list it arrives on.
-      if (text && (event.notification.data as { type?: string } | undefined)?.type !== 'nudge') this.ui.showToast(text);
+      const type = (event.notification.data as { type?: string } | undefined)?.type;
+      if (text && type !== 'nudge' && type !== 'invite') this.ui.showToast(text);
     });
     void FirebaseMessaging.addListener('notificationActionPerformed', (event) => {
-      const listId = (event.notification.data as { listId?: string } | undefined)?.listId;
-      if (listId && this.store.user()) this.ui.openList(listId);
+      const data = event.notification.data as { listId?: string; type?: string } | undefined;
+      if (!data?.listId || !this.store.user()) return;
+      // An invitation is to a list you are not on yet: Home shows it, with Join and Decline.
+      if (data.type === 'invite') this.ui.go('home');
+      else this.ui.openList(data.listId);
     });
     void CapacitorApp.addListener('resume', () => void this.check());
     void this.check();

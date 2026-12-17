@@ -176,6 +176,59 @@ Until step 6 is done the app works as before and the megaphone only notes the pr
 People who use the website (iPhone) see everything live when the site is open, but get no
 notifications: those are Android only in this version.
 
+## Who can do what on a list
+
+The person who made a list is its **owner**. On the list's people screen the owner picks, for
+each other person, one of three:
+
+| | Can edit | Can add | Can only look |
+| --- | --- | --- | --- |
+| See the list | yes | yes | yes |
+| Add things, tick them off, "I'll do it" | yes | yes | no |
+| Change or delete a thing | any | only what they added | no |
+| Put things in another order, clear what is ticked | yes | no | no |
+| Invite friends, share the invite code | yes | no | no |
+| Rename or delete the list, take people off it, set these roles | owner only | owner only | owner only |
+
+"People who join" on the same screen sets what newcomers get; it starts as "Can edit". Changing
+it leaves everyone who is already on the list as they are. Everyone, whatever their role, can
+leave the list, switch its notifications off for themselves, and press "check the list".
+
+The owner renames a list by tapping its name on the list's screen, with "Rename list" under the
+list, or with the same row on the people screen.
+
+How it is stored: `roles { uid: 'view' | 'add' | 'edit' }` and `joinRole` on the list document. A
+person without an entry in `roles` goes by `joinRole`, and a list without `joinRole` (made before
+this existed) lets everyone edit. The app hides what a role does not allow, and `firestore.rules`
+refuses it on the server, so it holds against an older or tampered app as well. One limit: the
+invite code is part of the list document, which everyone on the list can read, so "cannot
+invite" keeps the code off the screen but is not a secret from someone who goes looking. A
+newcomer who uses it still only gets what "People who join" allows.
+
+`firestore.rules` and `worker/index.js` both changed for this: publish the rules again, and paste
+the worker again (it now refuses "added / ticked" notifications from someone who can only look).
+
+## Friends and invitations
+
+Under You → Friends you keep the people you share lists with. Someone becomes a friend with one
+tap when they are already on one of your lists, or by their **friend code** (everyone has one, on
+the same screen).
+
+On a list's people screen, "Invite friends" shows your friends who are not on that list: one tap
+sends an invitation. A new list opens on that screen when you have friends saved. The invited
+person sees the invitation on Home and on Lists, with **Join** and a decline button, and gets a
+notification on their Android phone ("Ana invited you to this list"). Tapping "Invited" takes an
+invitation back.
+
+How it is stored: an invitation is the document `listInvites/{listId}_{uid}`; joining uses the
+list's invite code that it carries and then deletes it. Your friends and your friend code are in
+your own `users/{uid}` document; `friendCodes/{code}` holds the name and picture a code leads to.
+
+Setting it up needs the two things that changed outside the app: publish `firestore.rules` again
+(Firebase console → Firestore Database → Rules), and paste `worker/index.js` into the Cloudflare
+Worker again (Edit code → replace everything → Deploy). Without the new rules invitations and
+friend codes are refused; without the new worker they work, but no notification is sent.
+
 ## Shopping extras
 
 - **Quantity and price.** In the sheet, "How many and price". The list then shows "2× Milk", the
@@ -255,10 +308,14 @@ lists/{listId}              name, ownerId, inviteCode, createdAt,
                             nudges     { uid: time }               "notify everybody" presses
                             nudgeSent  { uid: time }               the same, as counted by the worker
                             stats      { 'YYYY-MM': { uid: n } }   ticks whose items are gone
+                            roles      { uid: 'view' | 'add' | 'edit' } what each person may do (set by the owner)
+                            joinRole   'view' | 'add' | 'edit'     what people who join may do; 'edit' when missing
 lists/{listId}/items/{id}   text, note, assignee, due (YYYY-MM-DD), repeat, done, doneBy, doneAt,
                             addedBy, createdAt, reminders { uid: time in milliseconds },
                             qty, price, section, photo, order, urgent, rotate
 invites/{code}              listId, createdBy, createdAt
+listInvites/{listId}_{uid}  listId, listName, code, from, fromName, fromPhoto, to, createdAt
+friendCodes/{code}          uid, name, photo
 users/{uid}                 photo (copied into memberInfo of your lists), lang,
                             tokens { installation: address of that phone for notifications }
 ```

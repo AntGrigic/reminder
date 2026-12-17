@@ -10,6 +10,7 @@ import { Lists } from './screens/lists';
 import { Login } from './screens/login';
 import { Me } from './screens/me';
 import { People } from './screens/people';
+import { Friends } from './screens/friends';
 import { Push } from './push';
 import { Reminders } from './reminders';
 import { Store } from './store';
@@ -30,7 +31,7 @@ interface Tab {
 
 @Component({
   selector: 'app-root',
-  imports: [Home, Lists, ListScreen, People, Activity, Me, Login, ItemSheet, PromptDialog, ConfirmDialog, PhotoView, QuickAdd, Icon],
+  imports: [Home, Lists, ListScreen, People, Friends, Activity, Me, Login, ItemSheet, PromptDialog, ConfirmDialog, PhotoView, QuickAdd, Icon],
   host: { '[class.keyboard]': 'keyboardOpen()' },
   template: `
     @switch (store.auth()) {
@@ -49,6 +50,7 @@ interface Tab {
             @case ('me') { <app-me /> }
             @case ('list') { <app-list /> }
             @case ('people') { <app-people /> }
+            @case ('friends') { <app-friends /> }
           }
         </main>
         @if (ui.screen() === 'list') {
@@ -85,6 +87,7 @@ export class App {
   protected readonly t = t;
   /** The newest "check the list" already seen per list, so each one is announced once. */
   private readonly seenNudges = new Map<string, number>();
+  private readonly seenInvitations = new Set<string>();
 
   protected readonly left: Tab[] = [
     { screen: 'home', label: 'Home', icon: 'home' },
@@ -147,6 +150,16 @@ export class App {
         this.ui.openList(id);
         this.ui.showToast(t('You are on the list'));
       });
+    });
+
+    // An invitation to a list arrived while the app is open: say so (it also shows on Home and Lists).
+    effect(() => {
+      if (!this.store.user()) return this.seenInvitations.clear();
+      const fresh = this.store.invitations().filter((i) => !this.seenInvitations.has(i.id));
+      for (const invitation of fresh) this.seenInvitations.add(invitation.id);
+      // Nothing is announced for the ones that were already waiting when the app started.
+      const newest = fresh.find((i) => Date.now() - i.createdAt < 60000);
+      if (newest) untracked(() => this.ui.showToast(t('{name} invited you to {list}', { name: newest.fromName.split(' ')[0], list: newest.listName })));
     });
 
     // Someone pressed "notify everybody" while the app is open: say so right here.

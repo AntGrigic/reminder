@@ -15,6 +15,10 @@ import { Icon } from './icon';
   selector: 'app-quick-add',
   imports: [Icon],
   template: `
+    @if (locked()) {
+      <!-- In the place of the field, so the list above keeps its size. -->
+      <p class="addbar locked"><app-icon name="eye" [size]="20" />{{ t('You can only look at this list.') }}</p>
+    } @else {
     <form class="addbar" (submit)="add($event)">
       <input
         #field
@@ -34,6 +38,7 @@ import { Icon } from './icon';
         <app-icon name="plus" [size]="22" [stroke]="2.4" />
       </button>
     </form>
+    }
   `,
 })
 export class QuickAdd {
@@ -41,6 +46,8 @@ export class QuickAdd {
   private readonly ui = inject(UiState);
   protected readonly t = t;
   protected readonly text = signal('');
+  /** True on a list whose owner lets you only look (not while the list is still arriving). */
+  protected readonly locked = computed(() => !!this.store.list(this.ui.listId()) && !this.store.canAdd(this.ui.listId()));
   protected readonly placeholder = computed(() => wordsFor(this.store.list(this.ui.listId())?.name ?? '').placeholder);
 
   protected add(event: Event): void {

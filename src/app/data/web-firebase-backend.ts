@@ -15,6 +15,7 @@ import {
 } from 'firebase/auth';
 import {
   collection,
+  deleteDoc,
   disableNetwork,
   doc,
   enableNetwork,
@@ -30,7 +31,7 @@ import {
   type DocumentReference,
   type Firestore,
 } from 'firebase/firestore';
-import type { AppUser, Item, TodoList } from '../models';
+import type { AppUser, FriendCard, Invitation, Item, TodoList } from '../models';
 import {
   BAD_CODE,
   JOIN_OFFLINE,
@@ -43,12 +44,19 @@ import {
   toList,
   toProfile,
   within,
+  invitationData,
+  toCard,
+  toInvitation,
   type Backend,
   type Profile,
   type Raw,
 } from './backend';
 
-const BATCH = 400;
+/**
+ * How many deletes go to the server in one step. The server's rules look the list up for every
+ * item, and allow at most 20 such lookups per step.
+ */
+const BATCH = 20;
 
 /**
  * Google sign-in and Firestore for the website version (the one added to an iPhone home screen),
@@ -174,6 +182,36 @@ export class WebFirebaseBackend implements Backend {
 
   setProfile(uid: string, patch: Raw): void {
     this.run(setDoc(doc(this.db, 'users', uid), patch, { merge: true }));
+  }
+
+  async watchInvitations(uid: string, side: 'to' | 'from', onInvitations: (invitations: Invitation[]) => void, onError: (message: string) => void): Promise<() => void> {
+    return onSnapshot(
+      query(collection(this.db, 'listInvites'), where(side, '==', uid)),
+      (snap) =>
+        onInvitations(
+          snap.docs.flatMap((d) => {
+            const invitation = toInvitation(d.id, d.data());
+            return invitation ? [invitation] : [];
+          }),
+        ),
+      (error) => onError(describe(error)),
+    );
+  }
+
+  sendInvitation(invitation: Invitation): void {
+    this.run(setDoc(doc(this.db, 'listInvites', invitation.id), invitationData(invitation)));
+  }
+
+  deleteInvitation(id: string): void {
+    this.run(deleteDoc(doc(this.db, 'listInvites', id)));
+  }
+
+  async findCard(code: string): Promise<FriendCard | null> {
+    return toCard((await within(getDoc(doc(this.db, 'friendCodes', code)), 12000, JOIN_OFFLINE)).data());
+  }
+
+  saveCard(code: string, card: FriendCard): void {
+    this.run(setDoc(doc(this.db, 'friendCodes', code), { ...card }));
   }
 
   async idToken(): Promise<string | null> {

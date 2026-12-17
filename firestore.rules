@@ -1,15 +1,24 @@
 rules_version = '2';
 
-// Lists are shared: everyone on a list can read it and change what is on it.
+// Lists are shared: everyone on a list can read it. What each person can change on it is up to
+// the list's owner (the person who made it):
+//
+//   'edit'  everything on the list, and inviting friends. Not: deleting or renaming the list,
+//           taking people off it, or deciding what others can do. Those are the owner's.
+//   'add'   add things, tick them off, take them on; change or delete only what they added
+//   'view'  only look
 //
 //   lists/{listId}              members { uid: true | false }, memberInfo { uid: { name, photo, joinedAt, muted } },
 //                               name, ownerId, inviteCode, createdAt,
+//                               roles { uid: 'view' | 'add' | 'edit' }, joinRole (for people who join),
 //                               usual [ { name, n } ], nudges { uid: time }, stats { month: { uid: n } },
 //                               nudgeSent { uid: time }        (written only by the notification sender)
 //   lists/{listId}/items/{id}   the things to do
 //   invites/{code}              listId, createdBy, createdAt   (turns an invite code into a list)
-//   users/{uid}                 photo, lang, tokens            (your own settings; tokens = where your
-//                                                               notifications are sent)
+//   users/{uid}                 photo, name, lang, tokens,     (your own settings; tokens = where your
+//                               friends, friendCode             notifications are sent)
+//   listInvites/{listId}_{uid}  an invitation to a list for one person, waiting for their answer
+//   friendCodes/{code}          uid, name, photo               (turns a friend code into a person)
 service cloud.firestore {
   match /databases/{database}/documents {
 
@@ -20,6 +29,21 @@ service cloud.firestore {
     // True for people who are on the list right now (false or missing = not on it).
     function onList(list) {
       return signedIn() && list.members[request.auth.uid] == true;
+    }
+
+    // What the owner allows someone else on the list. People it was never set for go by the
+    // list's joinRole, and lists from before this existed let everyone edit.
+    function memberRole(list) {
+      return list.get('roles', {}).get(request.auth.uid, list.get('joinRole', 'edit'));
+    }
+
+    function canEdit(list) {
+      return onList(list) && (list.ownerId == request.auth.uid || memberRole(list) == 'edit');
+    }
+
+    function canAdd(list) {
+      return onList(list)
+        && (list.ownerId == request.auth.uid || memberRole(list) == 'edit' || memberRole(list) == 'add');
     }
 
     function listPath(listId) {
@@ -39,19 +63,22 @@ service cloud.firestore {
 
       allow delete: if signedIn() && resource.data.ownerId == request.auth.uid;
 
-      // The owner can change anything except who the owner is.
+      // The owner can change anything except who the owner is. Only the owner can rename the
+      // list and set what the others can do (roles, joinRole).
       function ownerChange() {
         return resource.data.ownerId == request.auth.uid
           && request.resource.data.ownerId == request.auth.uid;
       }
 
-      // Other people on the list can rename it, fix their own name and settings, take themselves
-      // off, and keep the list's shared counters (usual things, ticks per month) up to date.
-      // They cannot add or remove anyone else, or change the invite code. "Check the list" can
-      // only be pressed in your own name.
+      // Other people on the list can fix their own name and settings, take themselves off, and
+      // press "check the list" in their own name. Those who can add or edit also keep the list's
+      // shared counters (usual things, ticks per month) up to date. Nobody but the owner can
+      // add or remove anyone else, or change the name, the invite code, or what people can do.
       function memberChange() {
         return onList(resource.data)
-          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['name', 'members', 'memberInfo', 'usual', 'nudges', 'stats'])
+          && (request.resource.data.diff(resource.data).affectedKeys().hasOnly(['members', 'memberInfo', 'nudges'])
+            || (canAdd(resource.data)
+              && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['members', 'memberInfo', 'nudges', 'usual', 'stats'])))
           && request.resource.data.members.diff(resource.data.members).affectedKeys().hasOnly([request.auth.uid])
           && request.resource.data.memberInfo.diff(resource.data.memberInfo).affectedKeys().hasOnly([request.auth.uid])
           && request.resource.data.get('nudges', {}).diff(resource.data.get('nudges', {})).affectedKeys().hasOnly([request.auth.uid]);
@@ -70,7 +97,44 @@ service cloud.firestore {
       }
 
       match /items/{itemId} {
-        allow read, write: if onList(get(listPath(listId)).data);
+        // The list is looked up once per item and handed to the checks below.
+        allow read: if onList(get(listPath(listId)).data);
+        allow create: if mayCreate(get(listPath(listId)).data);
+        allow update: if mayUpdate(get(listPath(listId)).data);
+        allow delete: if mayDelete(get(listPath(listId)).data);
+
+        function mayCreate(list) {
+          return canEdit(list) || (canAdd(list) && request.resource.data.get('addedBy', '') == request.auth.uid);
+        }
+
+        function mayUpdate(list) {
+          return canEdit(list) || (canAdd(list) && (ownItem() || onlyTicking()));
+        }
+
+        function mayDelete(list) {
+          return canEdit(list) || (canAdd(list) && resource.data.get('addedBy', '') == request.auth.uid);
+        }
+
+        // Something you added yourself (and it stays yours).
+        function ownItem() {
+          return resource.data.get('addedBy', '') == request.auth.uid
+            && request.resource.data.get('addedBy', '') == request.auth.uid;
+        }
+
+        // Someone else's item, for a person who can add but not edit: ticking it or putting it
+        // back (done, doneBy, doneAt), taking it on (assignee), and their own reminder. Everything
+        // else stays as it is. A field an older item does not have counts as its default.
+        function onlyTicking() {
+          return same('text', '') && same('note', '') && same('due', '') && same('repeat', '')
+            && same('addedBy', '') && same('createdAt', 0)
+            && same('qty', 1) && same('price', 0) && same('section', '') && same('photo', '')
+            && same('order', 0) && same('urgent', false) && same('rotate', false)
+            && request.resource.data.get('reminders', {}).diff(resource.data.get('reminders', {})).affectedKeys().hasOnly([request.auth.uid]);
+        }
+
+        function same(field, fallback) {
+          return request.resource.data.get(field, fallback) == resource.data.get(field, fallback);
+        }
       }
     }
 
@@ -100,6 +164,44 @@ service cloud.firestore {
       allow delete: if signedIn()
         && (resource.data.createdBy == request.auth.uid
           || get(listPath(resource.data.listId)).data.ownerId == request.auth.uid);
+    }
+
+    // An invitation to a list for one person, waiting for their answer: listInvites/{listId}_{uid}.
+    // It can be written only by someone who can edit that list, in their own name. The two people
+    // it is between can read it and delete it (declining, accepting and taking it back all delete it).
+    match /listInvites/{id} {
+      allow read: if signedIn()
+        && (resource.data.to == request.auth.uid || resource.data.from == request.auth.uid);
+
+      allow create: if signedIn()
+        && request.resource.data.from == request.auth.uid
+        && request.resource.data.to is string
+        && id == request.resource.data.listId + '_' + request.resource.data.to
+        && request.resource.data.keys().hasOnly(['listId', 'listName', 'code', 'from', 'fromName', 'fromPhoto', 'to', 'createdAt'])
+        && canEdit(get(listPath(request.resource.data.listId)).data);
+
+      allow delete: if signedIn()
+        && (resource.data.to == request.auth.uid || resource.data.from == request.auth.uid);
+    }
+
+    // A friend code: the public card (name and picture) of the person it belongs to. Reading one
+    // needs its exact code; listing them is not allowed. Only its owner can write it.
+    match /friendCodes/{code} {
+      allow get: if signedIn();
+      allow list: if false;
+
+      allow create: if signedIn() && ownCard();
+      allow update: if signedIn() && resource.data.uid == request.auth.uid && ownCard();
+      allow delete: if signedIn() && resource.data.uid == request.auth.uid;
+
+      function ownCard() {
+        return request.resource.data.uid == request.auth.uid
+          && request.resource.data.keys().hasOnly(['uid', 'name', 'photo'])
+          && request.resource.data.name is string
+          && request.resource.data.name.size() <= 60
+          && request.resource.data.photo is string
+          && request.resource.data.photo.size() <= 40000;
+      }
     }
   }
 }

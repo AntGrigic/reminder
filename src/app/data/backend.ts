@@ -1,4 +1,4 @@
-import type { AppUser, Item, Member, Repeat, TodoList, Usual } from '../models';
+import { ROLES, type AppUser, type Friend, type FriendCard, type Invitation, type Item, type Member, type Repeat, type Role, type TodoList, type Usual } from '../models';
 
 /**
  * Everything the app needs from "somewhere that stores data and knows who is signed in".
@@ -10,9 +10,14 @@ import type { AppUser, Item, Member, Repeat, TodoList, Usual } from '../models';
  *                               usual      [ { name, n } ]            what gets ticked most often
  *                               nudges     { uid: time }              "check the list" presses
  *                               stats      { 'YYYY-MM': { uid: n } }  ticks that are no longer on the list
+ *                               roles      { uid: 'view' | 'add' | 'edit' } what each person may do (set by the owner)
+ *                               joinRole   'view' | 'add' | 'edit'    what people who join may do; 'edit' when missing
  *   lists/{listId}/items/{id}   text, note, assignee, due, repeat, done, doneBy, doneAt, addedBy, createdAt,
  *                               reminders { uid: time }, qty, price, section, photo, order, urgent, rotate
  *   invites/{code}              listId, createdBy, createdAt           turns an invite code into a list
+ *   listInvites/{listId}_{uid}  listId, listName, code, from, fromName, fromPhoto, to, createdAt
+ *                                                                      an invitation to one person, waiting for their answer
+ *   friendCodes/{code}          uid, name, photo                       turns a friend code into a person
  *   users/{uid}                 photo, name, lang, tokens { install: token } your picture, the name you chose, your language, and where to
  *                                                                      send this person's notifications
  */
@@ -46,6 +51,18 @@ export interface Backend {
   /** Merges `patch` into this person's own settings (picture, language, notification tokens). */
   setProfile(uid: string, patch: Raw): void;
 
+  /**
+   * Live updates for invitations to lists: the ones sent to this person ('to') or by them ('from').
+   */
+  watchInvitations(uid: string, side: 'to' | 'from', onInvitations: (invitations: Invitation[]) => void, onError: (message: string) => void): Promise<() => void>;
+  sendInvitation(invitation: Invitation): void;
+  deleteInvitation(id: string): void;
+
+  /** Who a friend code belongs to; null when nobody has that code. Rejects when the server cannot be reached. */
+  findCard(code: string): Promise<FriendCard | null>;
+  /** Puts this person's own name and picture behind their friend code. */
+  saveCard(code: string, card: FriendCard): void;
+
   /** Proof of who is signed in, for the notification sender; null when there is none (the local preview). */
   idToken(): Promise<string | null>;
 
@@ -58,6 +75,10 @@ export interface Profile {
   photo: string;
   /** The name this person chose for themselves, or '' to go by their Google account's name. */
   name: string;
+  /** The people saved under Friends, oldest first. */
+  friends: Friend[];
+  /** This person's own friend code ('' until one is made): others type it to add them as a friend. */
+  friendCode: string;
 }
 
 /** Longest name a person can give themselves. */
@@ -65,7 +86,43 @@ export const MAX_NAME = 30;
 
 export function toProfile(raw: Raw | null | undefined): Profile {
   const name = raw?.['name'];
-  return { photo: picture(raw?.['photo']), name: typeof name === 'string' ? name.trim().slice(0, MAX_NAME) : '' };
+  // Stored as { uid: { name, photo, addedAt } }; a removed friend is left behind as null.
+  const friends = Object.entries(obj(raw?.['friends']))
+    .filter(([, value]) => !!value && typeof value === 'object')
+    .map(([uid, value]) => ({ uid, name: str(obj(value)['name']), photo: picture(obj(value)['photo']), addedAt: num(obj(value)['addedAt']) }))
+    .sort((a, b) => a.addedAt - b.addedAt);
+  return {
+    photo: picture(raw?.['photo']),
+    name: typeof name === 'string' ? name.trim().slice(0, MAX_NAME) : '',
+    friends,
+    friendCode: str(raw?.['friendCode']),
+  };
+}
+
+export function toCard(raw: Raw | null | undefined): FriendCard | null {
+  const uid = str(raw?.['uid']);
+  return uid ? { uid, name: str(raw?.['name']), photo: picture(raw?.['photo']) } : null;
+}
+
+export function toInvitation(id: string, raw: Raw): Invitation | null {
+  const invitation = {
+    id,
+    listId: str(raw['listId']),
+    listName: str(raw['listName']),
+    code: str(raw['code']),
+    from: str(raw['from']),
+    fromName: str(raw['fromName']),
+    fromPhoto: picture(raw['fromPhoto']),
+    to: str(raw['to']),
+    createdAt: num(raw['createdAt']),
+  };
+  return invitation.listId && invitation.from && invitation.to ? invitation : null;
+}
+
+/** An invitation as it is stored (everything but its id, which is the document's name). */
+export function invitationData(invitation: Invitation): Raw {
+  const { id: _id, ...data } = invitation;
+  return data;
 }
 
 /** Only small embedded pictures are accepted, never an address to load from somewhere else. */
@@ -95,6 +152,9 @@ export function toList(id: string, raw: Raw): TodoList | null {
   if (!name) return null;
   const active = obj(raw['members']);
   const info = obj(raw['memberInfo']);
+  const ownerId = str(raw['ownerId']);
+  const roles = obj(raw['roles']);
+  const joinRole = toRole(raw['joinRole'], 'edit');
   const members: Member[] = Object.keys({ ...info, ...active })
     .map((uid) => {
       const person = obj(info[uid]);
@@ -105,20 +165,31 @@ export function toList(id: string, raw: Raw): TodoList | null {
         joinedAt: num(person['joinedAt']),
         active: active[uid] === true,
         muted: person['muted'] === true,
+        role: uid === ownerId ? 'edit' : toRole(roles[uid], joinRole),
       };
     })
     .sort((a, b) => a.joinedAt - b.joinedAt || a.uid.localeCompare(b.uid));
   return {
     id,
     name,
-    ownerId: str(raw['ownerId']),
+    ownerId,
     inviteCode: str(raw['inviteCode']),
+    joinRole,
     createdAt: num(raw['createdAt']),
     members,
     usual: toUsual(raw['usual']),
     nudges: numbers(raw['nudges']),
     stats: Object.fromEntries(Object.entries(obj(raw['stats'])).map(([month, counts]) => [month, numbers(counts)])),
   };
+}
+
+/**
+ * A stored role. Nothing stored means `fallback`; something stored that is not a role means
+ * "only look", which is also how the server's rules treat it.
+ */
+function toRole(value: unknown, fallback: Role): Role {
+  if (value === undefined || value === null) return fallback;
+  return ROLES.includes(value as Role) ? (value as Role) : 'view';
 }
 
 /** Keeps only the entries of a stored map that are numbers. */

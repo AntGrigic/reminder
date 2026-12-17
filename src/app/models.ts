@@ -5,6 +5,17 @@ export interface AppUser {
   photoUrl: string | null;
 }
 
+/**
+ * What someone may do on a list. The person who made the list (its owner) decides this for
+ * everyone else, and can always do everything themselves.
+ *   view  only look
+ *   add   add things and tick them off; change or delete only what they added themselves
+ *   edit  everything on the list and inviting people; not deleting or renaming the list, and
+ *         not deciding what others may do
+ */
+export type Role = 'view' | 'add' | 'edit';
+export const ROLES: Role[] = ['edit', 'add', 'view'];
+
 /** Someone on a list. `active` is false after they left or were removed (their name is kept for old ticks). */
 export interface Member {
   uid: string;
@@ -15,6 +26,8 @@ export interface Member {
   active: boolean;
   /** True when they switched off notifications about changes on this list. */
   muted: boolean;
+  /** What they may do on the list ('edit' for its owner). */
+  role: Role;
 }
 
 /** Something that is bought often on a list, offered again with one tap. */
@@ -30,6 +43,8 @@ export interface TodoList {
   ownerId: string;
   /** Eight characters; whoever has it can join the list. */
   inviteCode: string;
+  /** What people who join from now on may do, until the owner changes it for them. */
+  joinRole: Role;
   createdAt: number;
   /** Everyone who is or was on the list, in the order they joined. */
   members: Member[];
@@ -92,4 +107,34 @@ export interface Person {
   /** A data: URL, or '' when they have no picture. */
   photo: string;
   me: boolean;
+}
+
+/** Someone you saved under Friends, so a list can be shared with them in one tap. */
+export interface Friend {
+  uid: string;
+  /** Their name and picture as they were when you added them (lists you share show the current ones). */
+  name: string;
+  photo: string;
+  addedAt: number;
+}
+
+/** What a friend code leads to: who it belongs to, and how they are shown. */
+export interface FriendCard {
+  uid: string;
+  name: string;
+  photo: string;
+}
+
+/** An invitation to a list, from someone who is on it to one person. Stored as listInvites/{listId}_{to}. */
+export interface Invitation {
+  id: string;
+  listId: string;
+  listName: string;
+  /** The list's invite code: accepting joins the list with it. */
+  code: string;
+  from: string;
+  fromName: string;
+  fromPhoto: string;
+  to: string;
+  createdAt: number;
 }

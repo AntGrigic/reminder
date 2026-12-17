@@ -45,7 +45,12 @@ const HOLD = 380;
     <header class="pagebar">
       <div class="pagebar-main">
         <button type="button" class="backbtn" [attr.aria-label]="t('Back')" (click)="ui.closeList()"><app-icon name="back" [size]="24" [stroke]="2" /></button>
-        <h1 class="clip">{{ list()?.name }}</h1>
+        <!-- On your own list the name is a button: tapping it renames the list. -->
+        @if (owner()) {
+          <h1 class="clip"><button type="button" class="title-btn clip" [attr.aria-label]="t('{name}. Rename list', { name: list()!.name })" (click)="ui.renameList(list()!)">{{ list()!.name }}</button></h1>
+        } @else {
+          <h1 class="clip">{{ list()?.name }}</h1>
+        }
       </div>
       <div class="pagebar-side">
         <button type="button" class="iconbtn" [attr.aria-label]="t('Notify everybody to check the list')" [disabled]="!list()" (click)="nudge()">
@@ -90,7 +95,7 @@ const HOLD = 380;
     </section>
 
     @if (loaded()) {
-      @if (usual().length) {
+      @if (canAdd() && usual().length) {
         <section class="usual" [style.view-transition-name]="'usual'">
           <h2 class="label">{{ t('Usual') }}</h2>
           <div class="usual-row">
@@ -106,7 +111,9 @@ const HOLD = 380;
       <section class="items" (contextmenu)="$event.preventDefault()">
         <div class="items-head" [style.view-transition-name]="'head-open'">
           <h2 class="label">{{ words().open }}</h2>
-          <button type="button" class="link" (click)="addSeveral()">{{ t('Add several') }}</button>
+          @if (canAdd()) {
+            <button type="button" class="link" (click)="addSeveral()">{{ t('Add several') }}</button>
+          }
         </div>
         @for (group of groups(); track group.section) {
           @if (group.section) {
@@ -147,7 +154,7 @@ const HOLD = 380;
                   <img [src]="item.photo" alt="" draggable="false" />
                 </button>
               }
-              @if (item.assignee || shared()) {
+              @if (item.assignee || (shared() && canAdd())) {
                 <button type="button" class="who" [attr.aria-label]="whoLabel(item)" (click)="claim(item)">
                   @if (item.assignee) {
                     <app-avatar [person]="store.person(item.assignee)" [size]="24" />
@@ -156,11 +163,16 @@ const HOLD = 380;
                   }
                 </button>
               }
-              <button type="button" class="item-edit" [attr.aria-label]="t('Edit {name}', { name: item.text })" (click)="ui.openSheet({ edit: item })"><app-icon name="pencil" [size]="16" /></button>
+              <!-- The pencil is there for what you may change; with "can add" the other rows keep its space, so they line up. -->
+              @if (store.canChange(item)) {
+                <button type="button" class="item-edit" [attr.aria-label]="t('Edit {name}', { name: item.text })" (click)="ui.edit(item)"><app-icon name="pencil" [size]="16" /></button>
+              } @else if (canAdd()) {
+                <span class="item-edit" aria-hidden="true"></span>
+              }
             </div>
           }
         } @empty {
-          <p class="empty" [style.view-transition-name]="'empty-open'">{{ stats().total ? t('Everything is ticked off.') : t('Type below to add the first thing.') }}</p>
+          <p class="empty" [style.view-transition-name]="'empty-open'">{{ stats().total ? t('Everything is ticked off.') : canAdd() ? t('Type below to add the first thing.') : t('Nothing on this list yet') }}</p>
         }
       </section>
 
@@ -168,7 +180,9 @@ const HOLD = 380;
         <section class="items">
           <div class="items-head" [style.view-transition-name]="'head-done'">
             <h2 class="label">{{ words().done }}</h2>
-            <button type="button" class="link" (click)="clear()">{{ t('Clear') }}</button>
+            @if (canEdit()) {
+              <button type="button" class="link" (click)="clear()">{{ t('Clear') }}</button>
+            }
           </div>
           @for (item of done(); track item.id) {
             <div class="item done" [style.view-transition-name]="'i-' + item.id">
@@ -177,14 +191,22 @@ const HOLD = 380;
                 <span class="item-text"><span class="item-title clip">{{ title(item) }}</span></span>
                 <span class="item-meta clip">{{ doneMeta(item) }}</span>
               </button>
-              <button type="button" class="item-edit" [attr.aria-label]="t('Edit {name}', { name: item.text })" (click)="ui.openSheet({ edit: item })"><app-icon name="pencil" [size]="16" /></button>
+              <!-- The pencil is there for what you may change; with "can add" the other rows keep its space, so they line up. -->
+              @if (store.canChange(item)) {
+                <button type="button" class="item-edit" [attr.aria-label]="t('Edit {name}', { name: item.text })" (click)="ui.edit(item)"><app-icon name="pencil" [size]="16" /></button>
+              } @else if (canAdd()) {
+                <span class="item-edit" aria-hidden="true"></span>
+              }
             </div>
           }
         </section>
       }
 
-      <!-- Your own list can be deleted (for everyone); someone else's can be left. Both ask first. -->
+      <!-- Your own list can be renamed and deleted (for everyone); someone else's can be left. Deleting and leaving ask first. -->
       <div class="list-foot" [style.view-transition-name]="'list-foot'">
+        @if (owner()) {
+          <button type="button" class="link" (click)="ui.renameList(list()!)"><app-icon name="pencil" [size]="16" />{{ t('Rename list') }}</button>
+        }
         <button type="button" class="link danger" (click)="ui.removeList(list()!)">
           <app-icon [name]="owner() ? 'trash' : 'logout'" [size]="16" />{{ owner() ? t('Delete list') : t('Leave list') }}
         </button>
@@ -214,7 +236,10 @@ export class ListScreen {
     const list = this.list();
     return list ? this.store.membersOf(list).slice(0, 4) : [];
   });
-  protected readonly owner = computed(() => !!this.list() && this.list()!.ownerId === this.store.user()?.uid);
+  protected readonly owner = computed(() => this.store.isOwner(this.ui.listId()));
+  /** What the list's owner lets you do here (see Role in models.ts). */
+  protected readonly canAdd = computed(() => this.store.canAdd(this.ui.listId()));
+  protected readonly canEdit = computed(() => this.store.canEdit(this.ui.listId()));
   private readonly memberCount = computed(() => this.list()?.members.filter((m) => m.active).length ?? 0);
   /** True when there is someone else on the list (so "who does it" means something). */
   protected readonly shared = computed(() => this.memberCount() > 1);
@@ -290,13 +315,15 @@ export class ListScreen {
   /** Rows glide to their new place instead of jumping (see UiState.transition). */
   protected toggle(item: Item): void {
     if (Date.now() - this.dragEnded < 400) return;
+    if (!this.canAdd()) return this.ui.cannot(item.listId);
     this.ui.transition(() => this.store.toggle(item));
   }
 
   /** One tap on the empty circle: "I'll do it". On your own picture: let it go. On someone else's: open it. */
   protected claim(item: Item): void {
     const mine = item.assignee === this.store.user()?.uid;
-    if (item.assignee && !mine) return this.ui.openSheet({ edit: item });
+    if (!this.canAdd()) return this.ui.cannot(item.listId);
+    if (item.assignee && !mine) return this.ui.edit(item);
     this.store.claim(item);
     this.ui.showToast(mine ? t('Anyone can do it again') : t('It is yours'));
   }
@@ -358,6 +385,8 @@ export class ListScreen {
    * tap still ticks the row and a swipe still scrolls the page.
    */
   protected press(event: PointerEvent, item: Item): void {
+    // Putting things in another order is for people who can edit the list.
+    if (!this.canEdit()) return;
     if (event.button !== 0 || this.drag() || (event.target as HTMLElement).closest('.item-edit, .who, .thumb')) return;
     const startY = event.clientY;
     const root = this.host.nativeElement;

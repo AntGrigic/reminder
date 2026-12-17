@@ -18,6 +18,7 @@ const keys = new Set([
   'Fruit and vegetables', 'Bakery', 'Dairy and eggs', 'Meat and fish', 'Pantry', 'Drinks', 'Frozen', 'Household', 'Personal care', 'Other',
   'That code does not work. Check it, or ask for a new one.',
   'Could not reach the server. Check your connection and try again.',
+  'Can edit', 'Can add', 'Can only look',
 ]);
 const call = /\bt\(\s*('(?:\\.|[^'\\])*'|"(?:\\.|[^"\\])*")/g;
 for (const file of files) {

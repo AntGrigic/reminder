@@ -280,7 +280,11 @@ export class ItemSheet {
   protected readonly rotate = signal(false);
   protected readonly busy = signal(false);
 
-  protected readonly lists = computed(() => this.store.lists() ?? []);
+  /** The lists you can add to (and the one the edited item is on). */
+  protected readonly lists = computed(() => {
+    const current = this.ui.sheet()?.edit?.listId;
+    return (this.store.lists() ?? []).filter((l) => l.id === current || this.store.canAdd(l.id));
+  });
   private readonly list = computed(() => this.store.list(this.listId()));
   protected readonly shopping = computed(() => isShopping(this.list()?.name ?? ''));
   protected readonly people = computed(() => {
@@ -430,6 +434,12 @@ export class ItemSheet {
       rotate: this.rotate() && this.canRotate(),
     };
     const edit = this.ui.sheet()?.edit;
+    // What you may do here can change while the sheet is open (the list's owner decides it).
+    if (!this.store.canAdd(listId) || (edit && !this.store.canChange(edit))) {
+      this.close();
+      this.ui.cannot(edit?.listId ?? listId);
+      return;
+    }
     this.close();
     // Rows glide to their place instead of jumping (see UiState.transition).
     this.ui.transition(() => {
@@ -449,6 +459,11 @@ export class ItemSheet {
   protected remove(): void {
     const item = this.ui.sheet()?.edit;
     if (!item) return;
+    if (!this.store.canChange(item)) {
+      this.close();
+      this.ui.cannot(item.listId);
+      return;
+    }
     this.ui.confirm.set({
       title: t('Delete this reminder?'),
       text: t('It disappears for everyone on the list.'),

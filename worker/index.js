@@ -8,6 +8,7 @@
  *   POST /   Authorization: Bearer <the signed-in person's Firebase ID token>
  *            { "type": "nudge",  "listId": "…" }                              "notify everybody"
  *            { "type": "change", "listId": "…", "added": ["Milk"], "done": [] }  someone added / ticked
+ *            { "type": "invite", "listId": "…", "to": "<uid>" }                  a friend was invited to the list
  *
  * and for every call it
  *   1. checks the token really comes from your Firebase project (so it knows who is asking),
@@ -62,9 +63,11 @@ async function handle(request, env) {
   const body = await request.json().catch(() => null);
   const type = body?.type;
   const listId = body?.listId;
-  if ((type !== 'nudge' && type !== 'change') || typeof listId !== 'string' || !/^[\w-]{1,64}$/.test(listId)) {
+  if (!['nudge', 'change', 'invite'].includes(type) || typeof listId !== 'string' || !/^[\w-]{1,64}$/.test(listId)) {
     throw new Refused(400, 'Unknown request.');
   }
+  const to = body.to;
+  if (type === 'invite' && (typeof to !== 'string' || !/^[\w-]{1,128}$/.test(to))) throw new Refused(400, 'Unknown request.');
   const added = texts(body.added);
   const done = texts(body.done);
   if (type === 'change' && !added.length && !done.length) return reply(200, { sent: 0 });
@@ -80,6 +83,11 @@ async function handle(request, env) {
   const members = list.members ?? {};
   const info = list.memberInfo ?? {};
   if (members[uid] !== true) throw new Refused(403, 'You are not on this list.');
+  // What the list's owner lets this person do (see firestore.rules): "added / ticked" needs at
+  // least 'add', inviting needs 'edit'. "Check the list" is open to everyone on the list.
+  const role = list.ownerId === uid ? 'edit' : (list.roles?.[uid] ?? list.joinRole ?? 'edit');
+  if (type === 'change' && role !== 'edit' && role !== 'add') throw new Refused(403, 'You can only look at this list.');
+  if (type === 'invite' && role !== 'edit') throw new Refused(403, 'You cannot invite people to this list.');
 
   if (type === 'nudge') {
     const last = Number(list.nudgeSent?.[uid] ?? 0);
@@ -95,8 +103,20 @@ async function handle(request, env) {
     if (!stamp.ok) throw new Error(`Saving the press failed: ${stamp.status}`);
   }
 
-  // Everyone on the list except the sender. Muting a list switches off "added / ticked", not "check the list".
-  const recipients = Object.keys(members).filter((id) => members[id] === true && id !== uid && (type === 'nudge' || info[id]?.muted !== true));
+  let recipients;
+  if (type === 'invite') {
+    // Only for an invitation that really exists and was written by the caller, so nobody can be
+    // sent notifications at will. Someone who is on the list already needs no invitation.
+    const found = await fetch(`${base}/listInvites/${listId}_${to}`, { headers: auth });
+    if (found.status === 404) throw new Refused(404, 'No such invitation.');
+    if (!found.ok) throw new Error(`Reading the invitation failed: ${found.status}`);
+    const invitation = plain({ mapValue: await found.json() });
+    if (invitation.from !== uid || invitation.to !== to || invitation.listId !== listId) throw new Refused(403, 'Not your invitation.');
+    recipients = members[to] === true ? [] : [to];
+  } else {
+    // Everyone on the list except the sender. Muting a list switches off "added / ticked", not "check the list".
+    recipients = Object.keys(members).filter((id) => members[id] === true && id !== uid && (type === 'nudge' || info[id]?.muted !== true));
+  }
   if (!recipients.length) return reply(200, { sent: 0 });
 
   const usersResponse = await fetch(`${base}:batchGet`, {
@@ -139,6 +159,9 @@ function compose(type, lang, name, listName, added, done) {
   const hr = lang === 'hr';
   if (type === 'nudge') {
     return { title: listName, body: hr ? `${name} javlja svima da pogledaju popis.` : `${name} notified everybody to check the list.` };
+  }
+  if (type === 'invite') {
+    return { title: listName, body: hr ? `${name} te poziva na ovaj popis. Otvori Reminder za odgovor.` : `${name} invited you to this list. Open Reminder to answer.` };
   }
   const lines = [];
   if (added.length) lines.push(hr ? `${name} · dodano: ${some(added, hr)}` : `${name} added ${some(added, hr)}`);

@@ -1,6 +1,6 @@
 import { FirebaseAuthentication, type User } from '@capacitor-firebase/authentication';
 import { FirebaseFirestore, type WriteBatchOperation } from '@capacitor-firebase/firestore';
-import type { AppUser, Item, TodoList } from '../models';
+import type { AppUser, FriendCard, Invitation, Item, TodoList } from '../models';
 import {
   BAD_CODE,
   JOIN_OFFLINE,
@@ -11,6 +11,9 @@ import {
   listData,
   toItem,
   toList,
+  invitationData,
+  toCard,
+  toInvitation,
   toProfile,
   within,
   type Backend,
@@ -18,7 +21,11 @@ import {
   type Raw,
 } from './backend';
 
-const BATCH = 400;
+/**
+ * How many deletes go to the server in one step. The server's rules look the list up for every
+ * item, and allow at most 20 such lookups per step.
+ */
+const BATCH = 20;
 
 /**
  * Google sign-in and Firestore through the native Firebase SDKs (configured by
@@ -133,6 +140,42 @@ export class FirebaseBackend implements Backend {
 
   setProfile(uid: string, patch: Raw): void {
     this.run(FirebaseFirestore.setDocument({ reference: `users/${uid}`, data: patch, merge: true }));
+  }
+
+  async watchInvitations(uid: string, side: 'to' | 'from', onInvitations: (invitations: Invitation[]) => void, onError: (message: string) => void): Promise<() => void> {
+    const callbackId = await FirebaseFirestore.addCollectionSnapshotListener<Raw>(
+      {
+        reference: 'listInvites',
+        compositeFilter: { type: 'and', queryConstraints: [{ type: 'where', fieldPath: side, opStr: '==', value: uid }] },
+      },
+      (event, error) => {
+        if (error || !event) return onError(describe(error));
+        onInvitations(
+          event.snapshots.flatMap((s) => {
+            const invitation = s.data ? toInvitation(s.id, s.data) : null;
+            return invitation ? [invitation] : [];
+          }),
+        );
+      },
+    );
+    return () => void FirebaseFirestore.removeSnapshotListener({ callbackId }).catch(() => {});
+  }
+
+  sendInvitation(invitation: Invitation): void {
+    this.run(FirebaseFirestore.setDocument({ reference: `listInvites/${invitation.id}`, data: invitationData(invitation), merge: false }));
+  }
+
+  deleteInvitation(id: string): void {
+    this.run(FirebaseFirestore.deleteDocument({ reference: `listInvites/${id}` }));
+  }
+
+  async findCard(code: string): Promise<FriendCard | null> {
+    const found = await within(FirebaseFirestore.getDocument<Raw>({ reference: `friendCodes/${code}` }), 12000, JOIN_OFFLINE);
+    return toCard(found.snapshot.data);
+  }
+
+  saveCard(code: string, card: FriendCard): void {
+    this.run(FirebaseFirestore.setDocument({ reference: `friendCodes/${code}`, data: { ...card }, merge: false }));
   }
 
   async idToken(): Promise<string | null> {

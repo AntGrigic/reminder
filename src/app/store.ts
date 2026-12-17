@@ -1,10 +1,10 @@
 import { Injectable, computed, signal } from '@angular/core';
-import { MAX_NAME, MAX_USUAL, type Backend, type Raw } from './data/backend';
+import { BAD_CODE, JOIN_OFFLINE, MAX_NAME, MAX_USUAL, type Backend, type Raw } from './data/backend';
 import { createBackend } from './data/create-backend';
 import { keepWatching, settled, type Watch } from './data/retry';
 import { cleanCode, firstName, initial, monthKey, newCode, newId, parseDate, periodStart, todayStr, weekStart, CODE_LENGTH } from './format';
 import { t } from './i18n';
-import type { AppUser, Item, Member, Person, Repeat, TodoList, Usual } from './models';
+import type { AppUser, Friend, Invitation, Item, Member, Person, Repeat, Role, TodoList, Usual } from './models';
 import type { Entry } from './parse';
 import { guessSection } from './sections';
 import { isShopping } from './words';
@@ -64,6 +64,14 @@ const COLORS = ['#B8A6FF', '#FF9F5A', '#6FD3FF', '#FF8FB8', '#5EEAD4', '#FFD166'
 const nobody = (): Person => ({ uid: '', name: t('Someone'), short: t('Someone'), initial: '?', color: '#7B808A', photo: '', me: false });
 const NO_ITEMS: Item[] = [];
 
+/** How someone is shown who is on none of your lists (a friend added by code, the sender of an invitation). */
+export function stranger(who: { uid: string; name: string; photo: string }): Person {
+  let hash = 0;
+  for (const c of who.uid) hash = (hash * 31 + c.charCodeAt(0)) >>> 0;
+  const name = who.name || t('Someone');
+  return { uid: who.uid, name, short: firstName(name), initial: initial(name), color: COLORS[hash % COLORS.length], photo: who.photo, me: false };
+}
+
 /** The signed-in user and their lists, as signals. Screens read from here and call the methods to change things. */
 @Injectable({ providedIn: 'root' })
 export class Store {
@@ -92,6 +100,18 @@ export class Store {
   readonly lists = signal<TodoList[] | null>(null);
   private readonly itemMap = signal<ReadonlyMap<string, Item[]>>(new Map());
   readonly today = signal(todayStr());
+  /** Called when you invite someone to a list (see push.ts). */
+  onInvite: (listId: string, to: string) => void = () => {};
+
+  /** The people you saved under Friends, as stored (see `friends` for how they are shown). */
+  private readonly savedFriends = signal<Friend[]>([]);
+  /** Your own friend code, '' until it has been made. */
+  readonly friendCode = signal('');
+  /** Invitations to lists: the ones sent to you, and the ones you sent that are not answered yet. */
+  private readonly incoming = signal<Invitation[]>([]);
+  private readonly outgoing = signal<Invitation[]>([]);
+  private stopInvitations: (() => void)[] = [];
+
   /** The name you chose under You, or '' to go by your Google account's name. */
   readonly nickname = signal('');
   /** The name others see for you. */
@@ -216,6 +236,38 @@ export class Store {
     return list.members.filter((m) => m.active).map((m) => this.person(m.uid));
   }
 
+  // ───────── What you may do on a list (the server checks the same, see firestore.rules) ─────────
+
+  isOwner(listId: string | null): boolean {
+    const uid = this.user()?.uid;
+    return !!uid && this.list(listId)?.ownerId === uid;
+  }
+
+  /** What you may do on a list: everything on your own, otherwise what its owner set. Null when you are not on it. */
+  myRole(listId: string | null): Role | null {
+    const uid = this.user()?.uid;
+    const list = this.list(listId);
+    if (!uid || !list) return null;
+    if (list.ownerId === uid) return 'edit';
+    return list.members.find((m) => m.uid === uid && m.active)?.role ?? null;
+  }
+
+  /** Add things and tick them off. */
+  canAdd(listId: string | null): boolean {
+    const role = this.myRole(listId);
+    return role === 'edit' || role === 'add';
+  }
+
+  /** Change anything on the list, clear it, put things in another order, invite people. */
+  canEdit(listId: string | null): boolean {
+    return this.myRole(listId) === 'edit';
+  }
+
+  /** Change or delete this one item: with "can edit", or when you added it yourself. */
+  canChange(item: Item): boolean {
+    return this.canEdit(item.listId) || (this.canAdd(item.listId) && item.addedBy === this.user()?.uid);
+  }
+
   /** When your phone rings for this item, in milliseconds; 0 when you set no reminder (or it has passed). */
   reminder(item: Item): number {
     const at = item.reminders[this.user()?.uid ?? ''] ?? 0;
@@ -226,6 +278,34 @@ export class Store {
   isDone(item: Item): boolean {
     if (!item.done) return false;
     return !item.repeat || item.doneAt >= periodStart(item.repeat, this.today());
+  }
+
+  /** Your friends, with their current name and picture where a list you share has them. */
+  readonly friends = computed<Person[]>(() => {
+    const known = this.people();
+    return this.savedFriends().map((f) => known.get(f.uid) ?? stranger(f));
+  });
+
+  /** People on your lists who are not in your friends yet: one tap adds them. */
+  readonly suggestions = computed<Person[]>(() => {
+    const saved = new Set(this.savedFriends().map((f) => f.uid));
+    return [...this.people().values()].filter((p) => !p.me && !saved.has(p.uid));
+  });
+
+  /** Invitations waiting for your answer, newest first. */
+  readonly invitations = computed(() =>
+    this.incoming()
+      .filter((i) => !this.list(i.listId))
+      .sort((a, b) => b.createdAt - a.createdAt),
+  );
+
+  /** The people you invited to a list who have not answered yet. */
+  invitedTo(listId: string): Set<string> {
+    return new Set(
+      this.outgoing()
+        .filter((i) => i.listId === listId)
+        .map((i) => i.to),
+    );
   }
 
   /** Still to do: urgent things first, then in their order (see pos). */
@@ -316,7 +396,8 @@ export class Store {
       ownerId: user.uid,
       inviteCode: newCode(),
       createdAt: now,
-      members: [{ uid: user.uid, name: this.myName(), photo: this.photo(), joinedAt: now, active: true, muted: false }],
+      joinRole: 'edit',
+      members: [{ uid: user.uid, name: this.myName(), photo: this.photo(), joinedAt: now, active: true, muted: false, role: 'edit' }],
       usual: [],
       nudges: {},
       stats: {},
@@ -332,11 +413,35 @@ export class Store {
     return list;
   }
 
+  /** Only the list's owner can rename it. */
   renameList(id: string, name: string): boolean {
     const clean = name.trim();
-    if (!clean || !this.list(id)) return false;
+    if (!clean || !this.isOwner(id)) return false;
     this.patchList(id, (l) => ({ ...l, name: clean }), { name: clean });
     return true;
+  }
+
+  /** The owner decides what someone else on the list may do. */
+  setRole(listId: string, uid: string, role: Role): void {
+    const list = this.list(listId);
+    if (!list || !this.isOwner(listId) || uid === list.ownerId) return;
+    this.patchList(
+      listId,
+      (l) => ({ ...l, members: l.members.map((m) => (m.uid === uid ? { ...m, role } : m)) }),
+      { roles: { [uid]: role } },
+    );
+  }
+
+  /**
+   * The owner decides what people who join from now on may do. Everyone who is on the list
+   * already keeps what they have: it is written down for each of them in the same step, because
+   * people it was never set for go by this value.
+   */
+  setJoinRole(listId: string, role: Role): void {
+    const list = this.list(listId);
+    if (!list || !this.isOwner(listId)) return;
+    const roles = Object.fromEntries(list.members.filter((m) => m.uid !== list.ownerId).map((m) => [m.uid, m.role]));
+    this.patchList(listId, (l) => ({ ...l, joinRole: role }), { joinRole: role, roles });
   }
 
   /** Switches notifications about changes on this list off or on, for you only. */
@@ -368,7 +473,7 @@ export class Store {
 
   deleteList(id: string): void {
     const list = this.list(id);
-    if (!list) return;
+    if (!list || !this.isOwner(id)) return;
     const itemIds = (this.items(id) ?? []).map((i) => i.id);
     this.dropList(id);
     this.backend?.deleteList(list, itemIds);
@@ -377,7 +482,8 @@ export class Store {
   /** Takes someone off a list (yourself to leave it). Their name stays on what they ticked. */
   removeMember(listId: string, uid: string): void {
     const list = this.list(listId);
-    if (!list) return;
+    // Yourself (leaving), or anyone when the list is yours.
+    if (!list || (uid !== this.user()?.uid && !this.isOwner(listId))) return;
     if (uid === this.user()?.uid) this.dropList(listId);
     else {
       this.lists.update((lists) =>
@@ -393,7 +499,7 @@ export class Store {
   newInviteCode(listId: string): void {
     const list = this.list(listId);
     const uid = this.user()?.uid;
-    if (!list || !uid) return;
+    if (!list || !uid || !this.isOwner(listId)) return;
     const code = newCode();
     this.lists.update((lists) => (lists ?? []).map((l) => (l.id === listId ? { ...l, inviteCode: code } : l)));
     this.backend?.changeCode(list, code, uid);
@@ -420,7 +526,7 @@ export class Store {
     const uid = this.user()?.uid;
     const list = this.list(listId);
     const text = input.text.trim();
-    if (!uid || !text || !list) return null;
+    if (!uid || !text || !list || !this.canAdd(listId)) return null;
     const item: Item = {
       id: newId(),
       listId,
@@ -458,7 +564,8 @@ export class Store {
   updateItem(item: Item, listId: string, input: ItemInput): void {
     const uid = this.user()?.uid;
     const text = input.text.trim();
-    if (!uid || !text) return;
+    if (!uid || !text || !this.canChange(item)) return;
+    if (listId !== item.listId && !this.canAdd(listId)) return;
     // Only your own reminder changes; other people's stay as they set them.
     const reminders = { ...item.reminders };
     if (input.remindAt) reminders[uid] = input.remindAt;
@@ -482,6 +589,8 @@ export class Store {
     if (listId !== item.listId) {
       this.remove(item);
       next.order = 0;
+      // On a list where you can only add, what you put there counts as added by you.
+      if (!this.canEdit(listId)) next.addedBy = uid;
     }
     this.put(next);
   }
@@ -490,7 +599,7 @@ export class Store {
   toggle(item: Item): void {
     const uid = this.user()?.uid;
     const list = this.list(item.listId);
-    if (!uid || !list) return;
+    if (!uid || !list || !this.canAdd(item.listId)) return;
     const rotates = item.rotate && !!item.repeat;
     if (this.isDone(item)) {
       // Taken back: a chore that takes turns goes back to whoever had it.
@@ -510,16 +619,18 @@ export class Store {
   /** "I'll do it": puts your name on something nobody has taken, or takes it off again. */
   claim(item: Item): void {
     const uid = this.user()?.uid;
-    if (!uid) return;
+    if (!uid || !this.canAdd(item.listId)) return;
     this.put({ ...item, assignee: item.assignee === uid ? '' : uid });
   }
 
   /** Puts an item at a new place on its list (after dragging it), optionally in another shop section. */
   moveItem(item: Item, order: number, section = item.section): void {
+    if (!this.canEdit(item.listId)) return;
     this.put({ ...item, order, section });
   }
 
   deleteItem(item: Item): void {
+    if (!this.canChange(item)) return;
     if (item.done) this.archive(item.listId, [item]);
     this.remove(item);
   }
@@ -527,7 +638,7 @@ export class Store {
   /** Removes everything that is ticked off on a list (repeating items stay: they come back). */
   clearDone(listId: string): number {
     const gone = this.doneItems(listId).filter((i) => !i.repeat);
-    if (!gone.length) return 0;
+    if (!gone.length || !this.canEdit(listId)) return 0;
     const ids = new Set(gone.map((i) => i.id));
     this.archive(listId, gone);
     this.setItems(listId, (items) => items.filter((i) => !ids.has(i.id)));
@@ -545,6 +656,7 @@ export class Store {
     this.profileLoaded.set(true);
     this.backend.setProfile(uid, { photo });
     this.syncMe();
+    this.saveCard();
   }
 
   /**
@@ -559,6 +671,112 @@ export class Store {
     this.nickname.set(chosen);
     this.backend.setProfile(user.uid, { name: chosen });
     this.syncMe();
+    this.saveCard();
+  }
+
+  // ───────── Friends and invitations ─────────
+
+  addFriend(who: { uid: string; name: string; photo: string }): void {
+    if (!who.uid || who.uid === this.user()?.uid || this.savedFriends().some((f) => f.uid === who.uid)) return;
+    const friend: Friend = { uid: who.uid, name: who.name, photo: who.photo, addedAt: Date.now() };
+    this.savedFriends.update((friends) => [...friends, friend]);
+    this.saveProfile({ friends: { [friend.uid]: { name: friend.name, photo: friend.photo, addedAt: friend.addedAt } } });
+  }
+
+  removeFriend(uid: string): void {
+    this.savedFriends.update((friends) => friends.filter((f) => f.uid !== uid));
+    this.saveProfile({ friends: { [uid]: null } });
+  }
+
+  /** Adds whoever a friend code belongs to. Resolves to what went wrong, or to nothing when it worked. */
+  async addFriendByCode(text: string): Promise<string | undefined> {
+    const code = cleanCode(text);
+    if (code.length !== CODE_LENGTH) return t('A code has {n} letters and numbers.', { n: CODE_LENGTH });
+    if (!this.backend || !this.user()) return t('Sign in first.');
+    if (code === this.friendCode()) return t('That is your own code.');
+    try {
+      const card = await this.backend.findCard(code);
+      if (!card) return t('Nobody has that friend code. Check it and try again.');
+      if (card.uid === this.user()?.uid) return t('That is your own code.');
+      if (this.savedFriends().some((f) => f.uid === card.uid)) return t('{name} is already in your friends.', { name: firstName(card.name) });
+      this.addFriend(card);
+      return undefined;
+    } catch {
+      return t(JOIN_OFFLINE);
+    }
+  }
+
+  /** Makes your own friend code the first time it is needed. */
+  ensureFriendCode(): void {
+    if (!this.user() || !this.profileLoaded() || this.friendCode()) return;
+    const code = newCode();
+    this.friendCode.set(code);
+    this.saveProfile({ friendCode: code });
+    this.saveCard();
+  }
+
+  /** Invites a friend to a list. They get a notification and can join or decline. */
+  invite(listId: string, to: string): void {
+    const user = this.user();
+    const list = this.list(listId);
+    if (!user || !list || !this.backend || !this.canEdit(listId) || this.invitedTo(listId).has(to)) return;
+    const invitation: Invitation = {
+      id: `${listId}_${to}`,
+      listId,
+      listName: list.name,
+      code: list.inviteCode,
+      from: user.uid,
+      fromName: this.myName(),
+      fromPhoto: this.photo(),
+      to,
+      createdAt: Date.now(),
+    };
+    this.outgoing.update((sent) => [...sent, invitation]);
+    this.backend.sendInvitation(invitation);
+    this.onInvite(listId, to);
+  }
+
+  /** Takes back an invitation that has not been answered yet. */
+  cancelInvite(listId: string, to: string): void {
+    this.dropInvitation(`${listId}_${to}`);
+  }
+
+  /** Joins the list you were invited to. */
+  async accept(invitation: Invitation): Promise<{ listId?: string; error?: string }> {
+    const result = await this.join(invitation.code);
+    if (result.listId) this.dropInvitation(invitation.id);
+    else if (result.error === t(BAD_CODE)) {
+      // The list is gone, or its invite code was replaced since: this invitation cannot work any more.
+      this.dropInvitation(invitation.id);
+      return { error: t('That invitation no longer works. Ask them to invite you again.') };
+    }
+    return result;
+  }
+
+  decline(invitation: Invitation): void {
+    this.dropInvitation(invitation.id);
+  }
+
+  private dropInvitation(id: string): void {
+    this.incoming.update((all) => all.filter((i) => i.id !== id));
+    this.outgoing.update((all) => all.filter((i) => i.id !== id));
+    this.backend?.deleteInvitation(id);
+  }
+
+  /** Removes invitations that are settled: yours to people who are on the list by now, and ones to lists you are on. */
+  private tidyInvitations(): void {
+    if (!this.lists()) return;
+    for (const sent of this.outgoing()) {
+      const list = this.list(sent.listId);
+      if (list?.members.some((m) => m.uid === sent.to && m.active)) this.dropInvitation(sent.id);
+    }
+    for (const got of this.incoming()) if (this.list(got.listId)) this.dropInvitation(got.id);
+  }
+
+  /** Keeps the name and picture behind your friend code the same as the ones you have now. */
+  private saveCard(): void {
+    const user = this.user();
+    if (user && this.friendCode()) this.backend?.saveCard(this.friendCode(), { uid: user.uid, name: this.myName(), photo: this.photo() });
   }
 
   /** Saves something into your own settings (language, where notifications go). */
@@ -653,6 +871,8 @@ export class Store {
     this.created.clear();
     this.stopProfile?.();
     this.stopProfile = null;
+    for (const stop of this.stopInvitations) stop();
+    this.stopInvitations = [];
     this.synced.clear();
     const run = ++this.watchRun;
     this.user.set(user);
@@ -660,6 +880,10 @@ export class Store {
     this.itemMap.set(new Map());
     this.photo.set('');
     this.nickname.set('');
+    this.savedFriends.set([]);
+    this.friendCode.set('');
+    this.incoming.set([]);
+    this.outgoing.set([]);
     this.profileLoaded.set(false);
     this.auth.set(user ? 'in' : 'out');
     const backend = this.backend;
@@ -696,6 +920,8 @@ export class Store {
             profile?.ok();
             this.photo.set(found.photo);
             this.nickname.set(found.name);
+            this.savedFriends.set(found.friends);
+            this.friendCode.set(found.friendCode);
             this.profileLoaded.set(true);
             this.syncMe();
           },
@@ -705,6 +931,28 @@ export class Store {
       report,
     );
     this.stopProfile = profile.stop;
+
+    // Invitations to lists: the ones waiting for you, and the ones you sent.
+    for (const side of ['to', 'from'] as const) {
+      let watch: Watch | null = null;
+      watch = keepWatching(
+        (failed) =>
+          backend.watchInvitations(
+            user.uid,
+            side,
+            (found) => {
+              if (!current()) return;
+              watch?.ok();
+              (side === 'to' ? this.incoming : this.outgoing).set(found);
+              this.tidyInvitations();
+            },
+            failed,
+          ),
+        current,
+        report,
+      );
+      this.stopInvitations.push(watch.stop);
+    }
 
     if (this.linkCode) {
       const code = this.linkCode;
@@ -764,6 +1012,7 @@ export class Store {
       this.itemStops.set(id, watch);
     }
     this.syncMe();
+    this.tidyInvitations();
   }
 
   /**

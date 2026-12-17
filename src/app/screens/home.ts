@@ -6,6 +6,7 @@ import { Store } from '../store';
 import { UiState } from '../ui-state';
 import { Avatar } from '../ui/avatar';
 import { Icon } from '../ui/icon';
+import { Invites } from '../ui/invites';
 import { wordsFor } from '../words';
 
 const UP_NEXT = 5;
@@ -14,7 +15,7 @@ const TINTS = ['#B8A6FF', '#FF9F5A', '#6FD3FF', '#FF8FB8', '#5EEAD4', '#FFD166']
 
 @Component({
   selector: 'app-home',
-  imports: [Icon, Avatar],
+  imports: [Icon, Avatar, Invites],
   host: { class: 'screen' },
   template: `
     <header class="home-head">
@@ -24,6 +25,8 @@ const TINTS = ['#B8A6FF', '#FF9F5A', '#6FD3FF', '#FF8FB8', '#5EEAD4', '#FFD166']
       </div>
       <button type="button" class="me-btn" [attr.aria-label]="t('You')" (click)="ui.go('me')"><app-avatar [person]="me()" [size]="44" /></button>
     </header>
+
+    <app-invites />
 
     <section class="week" [attr.aria-label]="t('This week')">
       <div class="week-top">
@@ -108,7 +111,7 @@ const TINTS = ['#B8A6FF', '#FF9F5A', '#6FD3FF', '#FF8FB8', '#5EEAD4', '#FFD166']
           @for (row of upNext(); track row.item.id) {
             <div class="task" [style.view-transition-name]="'h-' + row.item.id">
               <button type="button" class="tick"  [attr.aria-label]="t('Mark {name} as done', { name: row.item.text })" (click)="tick(row.item)"><i></i></button>
-              <button type="button" class="task-main" (click)="ui.openSheet({ edit: row.item })">
+              <button type="button" class="task-main" (click)="ui.edit(row.item)">
                 <span class="task-title clip">
                   @if (row.item.urgent) {
                     <app-icon name="flag" [size]="14" [stroke]="2.4" class="flag" />
@@ -179,6 +182,7 @@ export class Home {
   protected readonly cards = computed(() => this.store.lists()?.map((list) => this.card(list)) ?? null);
 
   protected tick(item: Item): void {
+    if (!this.store.canAdd(item.listId)) return this.ui.cannot(item.listId);
     this.ui.transition(() => this.store.toggle(item));
   }
 

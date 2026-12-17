@@ -4,7 +4,7 @@ import { t } from './i18n';
 import type { Item, TodoList } from './models';
 import { Store } from './store';
 
-export type Screen = 'home' | 'lists' | 'activity' | 'me' | 'list' | 'people';
+export type Screen = 'home' | 'lists' | 'activity' | 'me' | 'list' | 'people' | 'friends';
 export type Direction = 'forward' | 'back' | 'fade';
 
 /** The add / edit sheet. With `edit` it changes that item; otherwise it adds one (to `listId` when given). */
@@ -40,7 +40,7 @@ const LAST_LIST_KEY = 'rm-last-list';
 /** The four tabs of the bottom bar, left to right. */
 export const TABS: Screen[] = ['home', 'lists', 'activity', 'me'];
 /** Left-to-right order of all screens, used to pick the slide direction. */
-const ORDER: Screen[] = ['home', 'lists', 'activity', 'me', 'list', 'people'];
+const ORDER: Screen[] = ['home', 'lists', 'activity', 'me', 'friends', 'list', 'people'];
 const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
 const canTransition = 'startViewTransition' in document;
 if (!canTransition) document.documentElement.classList.add('no-vt');
@@ -115,7 +115,10 @@ export class UiState {
   }
 
   openPeople(id: string): void {
+    const from = this.screen();
+    if (TABS.includes(from)) this.listFrom = from;
     this.listSeen = !!this.store.list(id);
+    this.rememberList(id);
     this.transition(() => {
       this.listId.set(id);
       this.screen.set('people');
@@ -150,6 +153,34 @@ export class UiState {
     });
   }
 
+  /** Says why a tap did nothing, for someone the list's owner lets only look, or only add. */
+  cannot(listId: string): void {
+    this.showToast(this.store.canAdd(listId) ? t('You can change only what you added yourself.') : t('You can only look at this list.'));
+  }
+
+  /** Opens an item for editing, when you may change it. */
+  edit(item: Item): void {
+    if (this.store.canChange(item)) this.openSheet({ edit: item });
+    else this.cannot(item.listId);
+  }
+
+  /** Asks for a new name for a list (only its owner can rename it). */
+  renameList(list: TodoList): void {
+    this.ask({
+      title: t('Rename list'),
+      text: t('Everyone on the list sees the new name.'),
+      placeholder: t('List name'),
+      action: t('Save'),
+      value: list.name,
+      maxlength: 30,
+      run: (name) => {
+        if (!this.store.renameList(list.id, name)) return t('Type a name first.');
+        this.showToast(t('List renamed'));
+        return undefined;
+      },
+    });
+  }
+
   rememberList(id: string): void {
     this.lastList.set(id);
     localStorage.setItem(LAST_LIST_KEY, id);
@@ -176,9 +207,9 @@ export class UiState {
     this.sheetField?.focus();
   }
 
-  /** The + button: add something, or start a first list when there is none yet. */
+  /** The + button: add something, or start a list when there is none you can add to. */
   add(listId?: string): void {
-    if (!(this.store.lists() ?? []).length) this.newList();
+    if (!(this.store.lists() ?? []).some((l) => this.store.canAdd(l.id))) this.newList();
     else this.openSheet({ listId });
   }
 
@@ -193,7 +224,9 @@ export class UiState {
       run: (name) => {
         const list = this.store.createList(name);
         if (!list) return t('Type a name first.');
-        this.openList(list.id);
+        // With friends saved, a new list opens on its people screen: they are one tap from being invited.
+        if (this.store.friends().length) this.openPeople(list.id);
+        else this.openList(list.id);
         return undefined;
       },
     });
@@ -244,6 +277,7 @@ export class UiState {
     else if (this.confirm()) this.confirm.set(null);
     else if (this.prompt()) this.prompt.set(null);
     else if (this.sheet()) this.sheet.set(null);
+    else if (this.screen() === 'friends') this.go('me');
     else if (this.screen() === 'people' && this.listId()) this.openList(this.listId()!);
     else if (this.screen() === 'list' || this.screen() === 'people') this.closeList();
     else if (this.screen() !== 'home') this.go('home');

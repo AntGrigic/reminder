@@ -4,14 +4,17 @@ import { Store } from '../store';
 import { UiState } from '../ui-state';
 import { Avatar } from '../ui/avatar';
 import { Icon } from '../ui/icon';
+import { Invites } from '../ui/invites';
 import { wordsFor } from '../words';
 
 @Component({
   selector: 'app-lists',
-  imports: [Icon, Avatar],
+  imports: [Icon, Avatar, Invites],
   host: { class: 'screen' },
   template: `
     <header class="pagebar"><h1>{{ t('Lists') }}</h1></header>
+
+    <app-invites />
 
     <div class="stackcol">
       @if (rows(); as rows) {
